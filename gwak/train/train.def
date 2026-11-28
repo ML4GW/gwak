@@ -8,7 +8,7 @@ From: ghcr.io/astral-sh/uv:0.6.11-python3.11-bookworm-slim
     mkdir -p "${ROOTFS}/opt/gwak"
 
     # Copy project directories with exclusions
-    for project in gwak/train ml4gw hermes libs; do
+    for project in gwak/train ml4gw hermes libs lightray; do
         mkdir -p "${ROOTFS}/opt/gwak/${project}"
 
         rsync -a \

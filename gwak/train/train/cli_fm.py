@@ -1,10 +1,15 @@
 import logging
+import wandb
 from lightning.pytorch.cli import LightningCLI
 
 
 class GwakMetricCLI(LightningCLI):
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
+        try:
+            super().__init__(*args, **kwargs)
+        finally:
+            if wandb.run is not None:
+                wandb.finish()
 
 def cli_main(args=None):
 

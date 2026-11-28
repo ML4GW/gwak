@@ -11,9 +11,25 @@ from tqdm import tqdm
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import roc_curve, auc
 
-from ml4gw.waveforms import SineGaussian, MultiSineGaussian, IMRPhenomPv2, Gaussian, GenerateString, WhiteNoiseBurst
+from ml4gw.waveforms import (
+    SineGaussian,
+    MultiSineGaussian,
+    IMRPhenomPv2,
+    Gaussian,
+    GenerateString,
+    WhiteNoiseBurst
+)
 from train.dataloader import SignalDataloader
-from trainer.prior import SineGaussianBBC, MultiSineGaussianBBC, LAL_BBHPrior, GaussianBBC, CuspBBC, KinkBBC, KinkkinkBBC, WhiteNoiseBurstBBC
+from trainer.prior import (
+    SineGaussianBBC,
+    MultiSineGaussianBBC,
+    LAL_BBHPrior,
+    GaussianBBC,
+    CuspBBC,
+    KinkBBC,
+    KinkkinkBBC,
+    WhiteNoiseBurstBBC
+)
 from train.plotting import make_corner
 
 

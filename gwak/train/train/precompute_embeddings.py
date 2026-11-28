@@ -97,15 +97,19 @@ def load_saved_dataset(path):
 if __name__=='__main__':
 
     parser = argparse.ArgumentParser(description='Process and merge ROOT files into datasets.')
-    parser.add_argument('--embedding-model', type=str, default=None)
+
     parser.add_argument('--data_tag', type=str)
     parser.add_argument('--config', type=str)
     parser.add_argument('--ifos', type=str)
+
+    parser.add_argument('--embedding-model', type=str, default=None)
     parser.add_argument('--embeddings', type=str)
     parser.add_argument('--labels', type=str)
     parser.add_argument('--correlations', type=str)
-    parser.add_argument('--latent', type=str, default=None,
-                        help='Optional .npy for the latent vector [embedding | correlations] (needs --correlations).')
+    parser.add_argument(
+        '--latent', type=str, default=None,
+        help='Optional .npy for the latent vector [embedding | correlations] (needs --correlations).'
+    )
     parser.add_argument('--feature_mode', type=str)
     parser.add_argument('--glitch-root', type=str)
     parser.add_argument('--means', type=str, default=None)
@@ -119,7 +123,7 @@ if __name__=='__main__':
     args = parser.parse_args()
 
     embed_model = torch.jit.load(args.embedding_model)
-    embed_model.eval()
+    _ = embed_model.eval()
     embed_model.to(device=device)
 
     with open(args.config, 'r') as f:
@@ -228,12 +232,12 @@ if __name__=='__main__':
 
             labels_chunk = labels_arr[start:end] if labels_arr is not None else None
 
-            embeddings = embed_model(processed).detach().cpu().numpy()
+            embeddings = embed_model(processed).numpy(force=True)
             embeddings = np.random.rand(*embeddings.shape)
             if args.correlations:
                 correlations = feature_extractor(
                     processed,
-                ).cpu().detach().numpy()
+                ).numpy(force=True)
 
             if labels_chunk is None:
                 labels_chunk = -1 * np.ones((embeddings.shape[0],), dtype=np.int32)
@@ -286,54 +290,49 @@ if __name__=='__main__':
                     [clean_batch, glitch_batch],
                     None, local_test=True
                 )
-
+                del clean_batch, glitch_batch
+                torch.cuda.empty_cache()
                 if processed.shape[0] == 0:
-                    del clean_batch, glitch_batch
-                    torch.cuda.empty_cache()
                     continue
-                embeddings = embed_model(processed).cpu().detach().numpy()
-                embeddings = np.random.rand(*embeddings.shape)
-                if args.correlations:
-                    correlations = feature_extractor(
-                        processed,
-                    ).cpu().detach().numpy()
+                embeddings = embed_model(processed).numpy(force=True)
+                correlations = feature_extractor(
+                    processed,
+                ).numpy(force=True)
 
-                all_labels.append(labels.cpu().detach().numpy())
+                # Save inputs
+                all_labels.append(labels.numpy(force=True))
                 all_embeddings.append(embeddings)
-                if args.correlations:
-                    all_correlations.append(correlations)
+                all_correlations.append(correlations)
 
-                del clean_batch, glitch_batch, processed, embeddings
+                del processed, embeddings
                 torch.cuda.empty_cache()
 
 
     # ---------- save outputs ----------
-    all_labels = np.concatenate(all_labels, axis=0) if len(all_labels) else np.empty((0,), dtype=np.int32)
-    all_embeddings = np.concatenate(all_embeddings, axis=0) if len(all_embeddings) else np.empty((0, 0), dtype=np.float32)
-    if args.correlations:
-        all_correlations = np.concatenate(all_correlations, axis=0) if len(all_correlations) else np.empty((0, 1), dtype=np.float32)
+    all_labels = (
+        np.concatenate(all_labels, axis=0)
+        if len(all_labels)
+        else np.empty((0,), dtype=np.int32)
+    )
+    all_embeddings = (
+        np.concatenate(all_embeddings, axis=0)
+        if len(all_embeddings)
+        else np.empty((0, 0), dtype=np.float32)
+    )
+    all_correlations = (
+        np.concatenate(all_correlations, axis=0)
+        if len(all_correlations)
+        else np.empty((0, 1), dtype=np.float32)
+    )
+
     saving_dir = Path(args.labels).parent
     saving_dir.mkdir(parents=True, exist_ok=True)
-    np.save(args.labels, all_labels)
-    print('Labels shape', all_labels.shape)
 
     np.save(args.embeddings, all_embeddings)
     print('Embeddings shape', all_embeddings.shape)
 
-    if args.correlations:
-        np.save(args.correlations, all_correlations)
-        print('Correlation shape', all_correlations.shape)
+    np.save(args.correlations, all_correlations)
+    print('Correlation shape', all_correlations.shape)
 
-    if args.latent:
-        if not args.correlations:
-            raise ValueError('--latent needs --correlations')
-        latent = np.concatenate([all_embeddings, all_correlations], axis=1)
-        np.save(args.latent, latent)
-        print('Latent shape', latent.shape)
-
-    means = np.mean(all_embeddings, axis=0) if all_embeddings.size else np.array([])
-    stds = np.std(all_embeddings, axis=0) if all_embeddings.size else np.array([])
-    if args.means is not None:
-        np.save(args.means, means)
-    if args.stds is not None:
-        np.save(args.stds, stds)
+    np.save(args.labels, all_labels)
+    print('Labels shape', all_labels.shape)

@@ -47,7 +47,9 @@ TF_LOUD_FEATURES = ["ecoh_tf", "enet_peak", "epeak_H", "epeak_L", "e_clu_H", "e_
 FEATURES = {
     "corr15": TD_FEATURES + TF_COH_FEATURES,
     "corr21": TD_FEATURES + TF_COH_FEATURES + TF_LOUD_FEATURES,
-    "selected-9": TD_FEATURES[:8] + ["ccen_tf_reg"]
+    "selected-9": TD_FEATURES[:8] + ["ccen_tf_reg"],
+    "selected-8": ["pearson_0lag", "cc_maxlag_1s", "cc_maxlag_win512", "cc_band_maxz",
+        "xc_env_w64", "xc_env_w128", "xc_env_w256", "ccen_tf_reg"]
 }
 
 # time domain
