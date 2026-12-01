@@ -11,7 +11,7 @@ from machinery import (
     O4_bbc_short_0_data_dir,
     O4_bbc_short_1_data_dir
 )
-from machinery.cluster_tools import (
+from machinery.slurm_tools import (
     write_slurm_config,
     write_export_config,
     write_infer_core_config
@@ -86,7 +86,7 @@ def slurm_infer_wrapper(
     ifo_str = ''.join(ifo[0] for ifo in ifos)
     prefix = f"{data_ver}/{cl_config}_{coh_mode}_{fm_config}"
     dim_split = [
-        6, # Embedding dimension
+        0, # Embedding dimension
         cohmode_to_dim(coh_mode),
         1
     ]
@@ -102,9 +102,9 @@ def slurm_infer_wrapper(
     # Define fname
     fname = fname(append_path=f"{ifo_str}/{ana_data}")
     if run_name == "bbc-short-0":
-        fname = O4_bbc_short_0_data_dir(suffix=ifo_str)()
+        fname = O4_bbc_short_0_data_dir()()
     if run_name == "bbc-short-1":
-        fname = O4_bbc_short_1_data_dir(suffix=ifo_str)()
+        fname = O4_bbc_short_1_data_dir()()
 
     log_file = result_dir / "log.log"
     gwak_logger(log_file)

@@ -5,7 +5,7 @@ from zlib import adler32
 from pathlib import Path
 from hermes.aeriel.serve import serve
 from hermes.aeriel.monitor import ServerMonitor
-from machinery.cluster_tools import write_infer_config
+from machinery.slurm_tools import write_infer_config
 from .infer_utils import get_ip_address
 
 def bash_commnad_files(bash_file, command):

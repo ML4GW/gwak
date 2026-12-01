@@ -55,6 +55,7 @@ You might need to remove the base snakemake if you have one already.
 $ curl -LsSf https://astral.sh/uv/install.sh | sh
 $ uv python install 3.11
 $ uv tool install snakemake==9.23.1
+$ wget -O - "https://dl.pelicanplatform.org/7.26.3/pelican_$(uname -s)_$(uname -m).tar.gz" | tar zx -C ~/.local/bin/ --strip-components=1
 ```
 ### Second: Bootstrap GWAK's setups
 ```

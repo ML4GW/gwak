@@ -17,7 +17,7 @@ def infer(
     # Triron and model
     project: str,
     model_repo_dir: Union[Path, Pathfinder], # >>> Dicided after slurm_batch/condor_submit >>> job_dir
-    image: Pathfinder,
+    image: Union[str, Pathfinder],
     patients: int,
     # Data setting
     fnames: list, # >>> Dicided after slurm_batch (Data Cut)
@@ -63,9 +63,11 @@ def infer(
         if str(fname).startswith("osdf:") else Path(fname)
         for fname in fnames
     ]
+    if not isinstance(image, str):
+        image = str(image())
     serve_context = serve(
         model_repo_dir,
-        str(image()), # spython joins the command as str
+        image, # spython joins the command as str
         grpc_port,
         log_file=triton_log,
         wait=False,

@@ -57,7 +57,7 @@ rule export:
         gwak_env = GWAK_ROOT / ".gwak/env.sh",
         pyproject = GWAK_ROOT / "gwak/deploy/pyproject.toml",
     shell:
-        "source {params.gwak_env}; set -x; uv run \
+        "source {params.gwak_env}; uv run \
             --project {params.pyproject} python {input.arg} export \
             --config {input.config} \
             --ifo_mode {wildcards.ifo_mode} \
@@ -85,7 +85,7 @@ rule production_export:
         bind_2 = f"{OUTPUT_DIR}:/production/output",
         bind_3 = f"{CONTAINER_OUTPUT_DIR}/output/export:/production/output/export",
     shell: 
-        "source {params.gwak_env}; set -x; apptainer exec --nv \
+        "source {params.gwak_env}; apptainer exec --nv \
             --bind {params.bind_1},{params.bind_2},{params.bind_3} {input.image} \
             python {input.arg} export  \
             --config {input.config} \
@@ -119,7 +119,7 @@ rule condor_infer:
         ana_data = lambda wildcards: ana_ver_to_path[wildcards.ana_ver],
         timeslide = lambda wildcards: runs_to_TS[wildcards.run_name],
     shell:
-        "source {params.gwak_env}; set -x; uv run \
+        "source {params.gwak_env}; uv run \
             --project {params.pyproject} python {input.arg} infer_condor \
             --config {input.config} \
             --ifo_mode {wildcards.ifo_mode} \
@@ -148,7 +148,7 @@ rule condor_infer:
 #         bind_1 = f"{CONTAINER_OUTPUT_DIR}:/production",
 #         bind_2 = f"{OUTPUT_DIR}:/production/output",
 #     shell: 
-#         "source {params.gwak_env}; set -x; apptainer exec --nv \
+#         "source {params.gwak_env}; apptainer exec --nv \
 #             --bind {params.bind_1},{params.bind_2} {input.image} \
 #             python {input.arg} infer_condor  \
 #             --config {input.config} \
@@ -170,17 +170,14 @@ rule slurm_infer:
     output:
             OUTPUT_DIR / "infer"
             / "{ifo_mode}/{ana_ver}/{data_ver}"
-            / "{cl_config}_{coh_mode}_{fm_config}/{run_name}/inference_result"
-            # OUTPUT_DIR / "infer"
-            # / "{ifo_mode}/{ana_ver}/{data_ver}"
-            # / "{cl_config}_{coh_mode}_{fm_config}/{run_name}/log.log"
+            / "{cl_config}_{coh_mode}_{fm_config}/{run_name}/log.log"
     params:
         gwak_env = GWAK_ROOT / ".gwak/env.sh",
         pyproject = GWAK_ROOT / "gwak/deploy/pyproject.toml",
         ana_data = lambda wildcards: ana_ver_to_path[wildcards.ana_ver],
         timeslide = lambda wildcards: runs_to_TS[wildcards.run_name],
     shell:
-        "source {params.gwak_env}; set -x; uv run \
+        "source {params.gwak_env}; uv run \
             --project {params.pyproject} python {input.arg} infer_slurm \
             --config {input.config} \
             --ifo_mode {wildcards.ifo_mode} \
@@ -243,7 +240,7 @@ rule threshold_lock:
         gwak_env = GWAK_ROOT / ".gwak/env.sh",
         pyproject = GWAK_ROOT / "gwak/deploy/pyproject.toml",
     shell:
-        "source {params.gwak_env}; set -x; uv run \
+        "source {params.gwak_env}; uv run \
             --project {params.pyproject} python {input.arg} threshold_lock \
             --config {input.config} \
             --ifo_mode {wildcards.ifo_mode} \
@@ -274,7 +271,7 @@ rule scan_outlier:
         gwak_env = GWAK_ROOT / ".gwak/env.sh",
         pyproject = GWAK_ROOT / "gwak/deploy/pyproject.toml",
     shell:
-        "source {params.gwak_env}; set -x; uv run \
+        "source {params.gwak_env}; uv run \
             --project {params.pyproject} python {input.arg} scan_outlier \
             --config {input.config} \
             --ifo_mode {wildcards.ifo_mode} \
@@ -310,7 +307,7 @@ rule bbc_benchmark:
         gwak_env = GWAK_ROOT / ".gwak/env.sh",
         pyproject = GWAK_ROOT / "gwak/deploy/pyproject.toml",
     shell:
-        "source {params.gwak_env}; set -x; uv run \
+        "source {params.gwak_env}; uv run \
             --project {params.pyproject} python {input.arg} resolve_O4_bbc \
             --config {input.config} \
             --ifo_mode {wildcards.ifo_mode} \
@@ -341,7 +338,7 @@ rule find_outlier_segs:
         gwak_env = GWAK_ROOT / ".gwak/env.sh",
         pyproject = GWAK_ROOT / "gwak/deploy/pyproject.toml",
     shell:
-        "source {params.gwak_env}; set -x; uv run \
+        "source {params.gwak_env}; uv run \
             --project {params.pyproject} python {input.arg} plot_segs \
             --config {input.config} \
             --ifo_mode {wildcards.ifo_mode} \
@@ -377,7 +374,7 @@ rule plot_bbc_benchmark:
         gwak_env = GWAK_ROOT / ".gwak/env.sh",
         pyproject = GWAK_ROOT / "gwak/deploy/pyproject.toml",
     shell:
-        "source {params.gwak_env}; set -x; uv run \
+        "source {params.gwak_env}; uv run \
             --project {params.pyproject} python {input.arg} plot_bbc \
             --config {input.config} \
             --ifo_mode {wildcards.ifo_mode} \
