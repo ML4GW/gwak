@@ -92,12 +92,15 @@ def timeseries_preprocess(
     read_end = analysis_end + 2 * buffer_seconds
     source = get_source(read_start, read_end, ifo, hoft_dir)
 
-    time_series = TimeSeries.read(
-        source=source,
-        channel=f"{ifo}:{channel}",
-        start=read_start,
-        end=read_end,
-    ).resample(sample_rate)
+    try:
+        time_series = TimeSeries.read(
+            source=source,
+            channel=f"{ifo}:{channel}",
+            start=read_start,
+            end=read_end,
+        ).resample(sample_rate)
+    except Exception as e:
+        return [0]
 
     asd_end = read_start + whiten_length
     asd_series = time_series.crop(read_start, asd_end)
@@ -177,6 +180,8 @@ def write_outlier_qtransforms(
         sample_rate=sample_rate,
         duration=duration,
         spectrogram_shape=spectrogram_shape,
+        # qrange=[30,30],
+        frange=[10, np.inf],
     )
 
     for outlier_name in outlier_configs:
@@ -244,6 +249,9 @@ def write_outlier_qtransforms(
                         duration,
                         buffer_seconds,
                     )
+                    if len(waveform) == 1:
+                        continue
+                    
                     input_tensor = torch.from_numpy(waveform)[None, None, :]
                     result = qscan(input_tensor)
 

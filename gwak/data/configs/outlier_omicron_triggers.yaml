@@ -1,8 +1,8 @@
 # Use: python cli.py --config <this> run_omicron_check --project_name omicron_test_cli
 run_omicron_check:
-  project_name: 'omicron_check_all'
+  project_name: 'omicron_check_nnew'
   outlier_configs: {
-    'ResNet_6d_narrow_band_corr15_NF_from_file': '/home/hongyin.chen/Container/GWAK/Outputs/infer/HL/O4b_gwak_cat12/O4b_cat1-chunked/ResNet_6d_narrow_band_corr15_NF_from_file/one_decade/outlier_config.h5',
+    # 'ResNet_6d_narrow_band_corr15_NF_from_file': '/home/hongyin.chen/Container/GWAK/Outputs/infer/HL/O4b_gwak_cat12/O4b_cat1-chunked/ResNet_6d_narrow_band_corr15_NF_from_file/one_decade/outlier_config.h5',
     'ResNet_6d_narrow_band_selected-9_NF_features-no_context': '/home/hongyin.chen/Container/GWAK/Outputs/infer/HL/O4b_gwak_cat12/O4b_cat1-loud_glitch/ResNet_6d_narrow_band_selected-9_NF_features-no_context/one_decade/outlier_config.h5'
   }
   ### ones with default config input ###
@@ -14,9 +14,9 @@ run_omicron_check:
   correction: -1.25
 
 run_outlier_qtransform:
-  project_name: 'omicron_check_all'
+  project_name: 'omicron_check_nnew'
   outlier_configs: {
-    'ResNet_6d_narrow_band_corr15_NF_from_file': '/home/hongyin.chen/Container/GWAK/Outputs/infer/HL/O4b_gwak_cat12/O4b_cat1-chunked/ResNet_6d_narrow_band_corr15_NF_from_file/one_decade/outlier_config.h5',
+    # 'ResNet_6d_narrow_band_corr15_NF_from_file': '/home/hongyin.chen/Container/GWAK/Outputs/infer/HL/O4b_gwak_cat12/O4b_cat1-chunked/ResNet_6d_narrow_band_corr15_NF_from_file/one_decade/outlier_config.h5',
     'ResNet_6d_narrow_band_selected-9_NF_features-no_context': '/home/hongyin.chen/Container/GWAK/Outputs/infer/HL/O4b_gwak_cat12/O4b_cat1-loud_glitch/ResNet_6d_narrow_band_selected-9_NF_features-no_context/one_decade/outlier_config.h5'
   }
   # out_dir: Path(os.environ["GWAK_OUTPUT_DIR"])

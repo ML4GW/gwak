@@ -2,12 +2,6 @@ import json
 import re
 import yaml
 
-def get_outlier_config_json(wildcards):
-    name = wildcards.outlier_name
-    path = omicron_check_config["outlier_configs"][name]
-    return json.dumps({name: path})
-
-
 OMICRON_CHECK_CONFIG_FILE = (
     GWAK_ROOT / "gwak/data/configs/outlier_omicron_triggers.yaml"
 )

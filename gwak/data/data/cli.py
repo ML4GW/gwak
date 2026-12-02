@@ -1,6 +1,9 @@
 from background import make_seg_list, gwak_background
-from omicron_check import run_omicron_check
-from ml4gw_qt import write_outlier_qtransforms
+# from omicron_check import run_omicron_check
+# from ml4gw_qt import write_outlier_qtransforms
+
+from ml4gw_qt_new import write_outlier_qtransforms 
+from omicron_check_new import run_omicron_check 
 
 from jsonargparse import ArgumentParser, ActionConfigFile
 

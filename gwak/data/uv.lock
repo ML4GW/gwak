@@ -542,6 +542,7 @@ dependencies = [
     { name = "pycbc" },
     { name = "python-ligo-lw" },
     { name = "torch" },
+    { name = "transforms" },
 ]
 
 [package.metadata]
@@ -557,6 +558,7 @@ requires-dist = [
     { name = "pycbc", specifier = ">=2.9.0" },
     { name = "python-ligo-lw", specifier = "==1.8.3" },
     { name = "torch", specifier = ">=2.0" },
+    { name = "transforms", editable = "../../libs/transforms" },
 ]
 
 [[package]]
@@ -2138,6 +2140,11 @@ sdist = { url = "https://files.pythonhosted.org/packages/8c/69/40407dfc835517f05
 wheels = [
     { url = "https://files.pythonhosted.org/packages/fe/21/99a0cdaf54eb35e77623c41b5a2c9472ee4404bba687052791fe2aba6773/tqdm-4.69.0-py3-none-any.whl", hash = "sha256:9979978912be667a6ef21fd5d8abf54e324e63d82f7f43c360792ebc2bc4e622", size = 676680, upload-time = "2026-07-17T18:09:04.172Z" },
 ]
+
+[[package]]
+name = "transforms"
+version = "0.1.0"
+source = { editable = "../../libs/transforms" }
 
 [[package]]
 name = "triton"
