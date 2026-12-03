@@ -89,6 +89,7 @@ def bootstrap_complete_inputs(_wildcards):
     inputs = [
         rules.bootstrap_submodules.output.done,
         *rules.bootstrap_paths.output,
+        *rules.bootstrap_pelican.output,
     ]
     if RUN_BOOTSTRAP_CONDA_DATA_ENV:
         inputs.append(rules.bootstrap_conda_data_env.output.done)
@@ -112,6 +113,25 @@ def build_shell_exports(paths):
         lines.append(f"export {key}={shlex.quote(value)}")
     return lines
 
+def download_pelican():
+    if shutil.which("pelican"):
+        return shutil.which("pelican")
+
+    bin_dir = Path.home() / ".local/bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+
+    pelican_path = bin_dir / "pelican"
+
+    if not pelican_path.is_file():
+        shell(
+            """
+            wget -O - \
+                "https://dl.pelicanplatform.org/7.26.3/pelican_$(uname -s)_$(uname -m).tar.gz" \
+                | tar zx -C {bin_dir:q} --strip-components=1
+            """
+        )
+
+    return str(pelican_path)
 
 def find_container_runtime():
 
@@ -184,6 +204,14 @@ rule bootstrap_paths:
         with open(output.env, "w", encoding="utf-8") as f:
             f.write("\n".join(lines))
             f.write("\n")
+
+rule bootstrap_pelican:
+    output:
+        GWAK_ROOT / ".gwak/bootstrap/pelican.done"
+    run:
+        pelican_path = download_pelican()
+        Path(output[0]).parent.mkdir(parents=True, exist_ok=True)
+        Path(output[0]).write_text(f"{pelican_path}\n")
 
 rule bootstrap_conda_data_env:
     input:
@@ -290,25 +318,53 @@ rule pull_triton_container:
 
 rule build_project_container:
     input:
-        deploy_container = GWAK_ROOT / "gwak/{project_name}/{project_name}.def"
+        container = GWAK_ROOT / "gwak/{project_name}/{project_name}.def"
     output:
-        deploy_image =  IMAGE_DIR / "{project_name}.sif"
+        image =  IMAGE_DIR / "{project_name}.sif"
     params:
         gwak_env = GWAK_ROOT / ".gwak/env.sh",
         processors = "--fakeroot",
+        container_runtime = find_container_runtime()
+    shell:
+        """
+        source {params.gwak_env}
+        set -x
+
+        {params.container_runtime} build {params.processors} \
+            {output.image} {input.container}
+        """
+
+rule build_project_container_to_osdf:
+    input:
+        container = GWAK_ROOT / "gwak/{project_name}/{project_name}.def"
+    output:
+        logger =  LOG_DIR / "containers/{project_name}.log"
+    params:
+        gwak_env = GWAK_ROOT / ".gwak/env.sh",
+        processors = "--fakeroot --force ",
         osdf_endpoint = "osdf:///igwn/cit/staging/$USER/Container/GWAK/images",
+        image_dir =  IMAGE_DIR,
         container_runtime = find_container_runtime()
     shell:
         """
         htgettoken -a vault.ligo.org -i igwn
 
         source {params.gwak_env}
-        set -x
 
         {params.container_runtime} build {params.processors} \
-            {output.deploy_image} {input.deploy_container}
-        """
-        # pelican object put \
-        #     {output.deploy_image} \
-        #     {params.osdf_endpoint}/{wildcards.project_name}/image_$(date +%s).sif
+            {params.image_dir}/{wildcards.project_name}.sif {input.container}
 
+        OSDF_PATH="{params.osdf_endpoint}/{wildcards.project_name}/image_$(date +%s).sif"
+
+        pelican object put \
+            {params.image_dir}/{wildcards.project_name}.sif \
+            "$OSDF_PATH"
+
+        cat > {output.logger} <<EOF
+        project_name: {wildcards.project_name}
+        local_path: {params.image_dir}/{wildcards.project_name}.sif
+        osdf_path: $OSDF_PATH
+        upload_time: $(date -u +%Y-%m-%dT%H:%M:%SZ)
+        status: success
+        EOF
+        """
