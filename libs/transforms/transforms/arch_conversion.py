@@ -1,6 +1,6 @@
-def cohmode_to_dim(coh_mode):
+def cohmode_to_dim(feature_mode):
 
-    coh_mode_to_dim_dict = {
+    feature_mode_to_dim_dict = {
         "muted": 0,
         "real": 1,
         "abs": 1,
@@ -11,6 +11,17 @@ def cohmode_to_dim(coh_mode):
         "corr15": 15,
         "corr21": 21,
         "selected-9": 9,
+        "selected-8": 8
     }
 
-    return coh_mode_to_dim_dict[coh_mode]
+    return feature_mode_to_dim_dict[feature_mode]
+
+def get_column_indices(feature_mode):
+    feature_mode_to_column = {
+        "corr21": list(range(21)),
+        "corr15": list(range(15)),
+        "selected-9": [*range(8), 10],
+        "selected-8": [*range(4), *range(5, 8), 10]
+    }
+
+    return feature_mode_to_column[feature_mode]

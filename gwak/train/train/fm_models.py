@@ -410,8 +410,8 @@ class BackgroundFlowModel(GwakBaseModelClass):
             n_flow_steps=4, #Bump this up to ~20
             num_blocks=4,
             hidden_dim=64,
-            feats_mode: str="embedding",
-            feature_mode:Optional[str]=None,
+            feats_mode:str="embedding",
+            feature_mode:str="corr21",
             # num_bins=50,
             learning_rate=1e-3,
             concate_context: bool = True,
@@ -433,6 +433,7 @@ class BackgroundFlowModel(GwakBaseModelClass):
         self.embedding_dim = embedding_dim
         self.concate_context = concate_context
         self.apply_context = apply_context
+        self.feature_mode = feature_mode
         self.normalize = normalize
         self.context_dim = cohmode_to_dim(feature_mode)
         self.feats_mode = feats_mode
@@ -497,6 +498,7 @@ class BackgroundFlowModel(GwakBaseModelClass):
         self.feature_extractor = FeatureExtractor(
             mode=feature_mode
         )
+
     def setup(self, stage=None):
         if stage != "fit" or self.context_standardizer is None:
             return
@@ -569,13 +571,16 @@ class BackgroundFlowModel(GwakBaseModelClass):
         return [
             ModelCheckpoint(
                 monitor='val/loss',
+                mode="min",
                 save_last=True,
-                auto_insert_metric_name=False
+                # auto_insert_metric_name=False,
+                # on_epoch=True
             ),
             pl.callbacks.EarlyStopping(
                 monitor='val/loss',
                 patience=10,
                 mode='min',
-                verbose=True
+                # verbose=True,
+                check_on_train_epoch_end=False
             )
         ]

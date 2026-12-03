@@ -89,6 +89,7 @@ def condor_infer_wrapper(
         inference_sampling_rate -- Numbers of kernel to run in one second. (default: {2})
         inj_type -- Class of wavform to inject on timeslide. (default: {None})
     """
+    breakpoint()
     patients = 5
     Tb = int(Tb)
     output_dir = gwak_container_output_dir(suffix=f"condor")

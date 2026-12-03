@@ -10,4 +10,4 @@ psd_length: 64
 threshold_value: null
 run_name: bbc-short-0
 accumlation_length: 0
-pad: 1
+pad: 0.5

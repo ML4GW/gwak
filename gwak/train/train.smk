@@ -5,6 +5,7 @@ cl_configs = [
     "ResNet_6d",
     "ResNet_6d_split",
     "ResNet_6d_narrow_band",
+    "ResNet_6d_narrow_band.test",
     "Random_6d",
     "ResNet_6d.test",
 ]
@@ -17,6 +18,7 @@ feature_modes = [
     "corr15",
     "corr21",
     "selected-9",
+    "selected-8",
 ]
 fm_configs = [
     'NF_onlyBkg',
@@ -27,6 +29,7 @@ fm_configs = [
     "NF_em-feature_context",
     "NF_em-feature_context.test",
     "NF_features-no_context",
+    "NF_features-no_context_s8",
     "NF_features-no_context.test",
     "NF_features-em_context",
     "NF_features-em_context.test",
@@ -114,7 +117,7 @@ rule precompute_embeddings:
         ),
     output:
         precom_data_dir = directory(
-            OUTPUT_DIR / "data/{ifo_mode}/{data_ver}/{cl_config}_{coh_mode}/noise"
+            OUTPUT_DIR / "data/{ifo_mode}/{data_ver}/{cl_config}/noise"
         )
     params:
         gwak_env = GWAK_ROOT / ".gwak/env.sh",
@@ -124,22 +127,23 @@ rule precompute_embeddings:
         ),
         data_tag = lambda wildcards: data_ver_to_path[wildcards.data_ver],
     shell:
-        'source {params.gwak_env}; uv run \
+        "source {params.gwak_env}; uv run \
             --project {params.pyproject} python {input.arg} \
-            --data_tag {params.data_tag} \
-            --ifos {wildcards.ifo_mode} \
             --config {input.config} \
+            --ifos {wildcards.ifo_mode} \
+            --data_tag {params.data_tag} \
             --embedding-model {input.embedding_model} \
-            --feature_mode {wildcards.coh_mode} \
             --glitch-root {params.omicron} \
+            --embeddings {output.precom_data_dir}/embeddings.npy \
+            --correlations {output.precom_data_dir}/correlations.npy \
+            --labels {output.precom_data_dir}/labels.npy \
             --means {output.precom_data_dir}/means.npy \
             --stds {output.precom_data_dir}/stds.npy \
-            --embeddings {output.precom_data_dir}/embeddings.npy \
-            --labels {output.precom_data_dir}/labels.npy \
-            --correlations {output.precom_data_dir}/correlations.npy \
-            --latent {output.precom_data_dir}/latent.npy \
             --signal-type noise \
-            --nevents 1209600'
+            --nevents 1209600"
+
+# --latent {output.precom_data_dir}/latent.npy \
+# --feature_mode {wildcards.coh_mode} \
 
 rule production_precompute_embeddings:
     input:
@@ -201,8 +205,9 @@ rule train_fm:
             --config {input.config} \
             --trainer.logger.save_dir {params.logger_dir} \
             --model.feature_mode {wildcards.coh_mode} \
-            --data.embedding_path {input.precom_data_dir}/embeddings.npy \
-            --data.features_path {input.precom_data_dir}/correlations.npy'
+            --data.ifo {wildcards.ifo_mode} \
+            --data.model_version {wildcards.cl_config} \
+            --data.data_ver {wildcards.data_ver} '
 
 rule production_train_fm:
     input:

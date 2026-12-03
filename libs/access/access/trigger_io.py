@@ -99,24 +99,7 @@ def unpack_timeslide(
     for fname in tqdm(file_list):
 
         with h5py.File(fname, "r") as h5_file:
-
-            if full_return:
-                gwak_stream = h5_file["gwak_value"][stream_cut:,:]
-            else:
-                gwak_stream = h5_file["gwak_value"][stream_cut:,-1]
-
-        if gwak_stream.shape[0] == 0:
-            continue
-
-        if gwak_min_value is not None:
-
-            min_value = gwak_stream.min()
-            if min_value < gwak_min_value:
-                tslide_dict[fname] = gwak_stream
-                tslide_data.append(gwak_stream)
-        else:
-            tslide_dict[fname] = gwak_stream
-            tslide_data.append(gwak_stream)
+            tslide_data.append(h5_file["cluster_value"][:])
 
     # Merge all the nan-truncated timeslide in the list to
     # one numpy array with the shape of (x_n,) and find the threshold.
@@ -179,6 +162,85 @@ def find_outlier_by_segmets(
         outlier_dict["event_end"].append(outlier_info[:, 1])
         outlier_dict["dur"].append(outlier_info[:, 2])
         outlier_dict["max_value"].append(outlier_info[:, 3])
+    return outlier_dict
+
+def find_outlier_by_clusters(
+    cluster_dir,
+    threshold,
+    accumlation_length,
+    pad,
+):
+    """
+    Scan the clustered top-hat GWAK streams (cluster_result/*.h5, written
+    by triton_excution.run_infer) and keep clusters whose value is below
+    the threshold (lower GWAK value = more anomalous).
+
+    Returns a dict with the same keys as find_outlier_by_segmets, so
+    resolve_oulier_config and its consumers work unchanged, plus:
+        event_time: GPS time of the minimum value in each event
+        n_clusters: number of non-NaN clusters scanned in that file
+    """
+    outlier_dict = defaultdict(list)
+    file_list = sorted(Path(cluster_dir).glob("*.h5"))
+    if not file_list:
+        raise FileNotFoundError(f"No cluster files found in {cluster_dir}")
+
+    n_scanned, n_nonfinite = 0, 0
+    for fname in tqdm(file_list):
+        with h5py.File(fname, "r") as h5_file:
+            times = h5_file["cluster_time"][:]
+            values = h5_file["cluster_value"][:]
+            start = int(h5_file.attrs["seg_start"])
+            length = int(h5_file.attrs["seg_end"])
+            shift = int(float(np.max(h5_file.attrs["shifts"])))
+
+        # NaN cannot be compared to the threshold, so drop it. -inf is
+        # kept: it is below any threshold (the most extreme GWAK output).
+        valid = ~np.isnan(values)
+        if not valid.all():
+            n_nonfinite += int((~valid).sum())
+            logging.warning(
+                f"{(~valid).sum()} NaN cluster values in {fname.name}, skipped"
+            )
+        n_neginf = int(np.isneginf(values).sum())
+        if n_neginf:
+            logging.info(f"{n_neginf} -inf cluster value(s) in {fname.name}, kept")
+        times, values = times[valid], values[valid]
+        n_scanned += len(values)
+
+        below = values < threshold
+        if not below.any():
+            continue
+
+        outlier_info = accumlator(
+            times[below], values[below],
+            accumlation_length=accumlation_length, pad=pad
+        )
+        event_counts = outlier_info.shape[0]
+
+        outlier_dict["seg_start"].append(np.repeat(start, event_counts))
+        outlier_dict["seg_end"].append(np.repeat(length, event_counts))
+        outlier_dict["shifts"].append(np.repeat(shift, event_counts))
+        outlier_dict["event_start"].append(outlier_info[:, 0])
+        outlier_dict["event_end"].append(outlier_info[:, 1])
+        outlier_dict["dur"].append(outlier_info[:, 2])
+        outlier_dict["max_value"].append(outlier_info[:, 3])
+        # Time of the minimum value inside each event, using the same
+        # grouping rule as accumlator (split where the gap between
+        # outlier times exceeds accumlation_length).
+        t_below, v_below = times[below], values[below]
+        breaks = np.where(np.diff(t_below) > accumlation_length)[0] + 1
+        min_times = np.array([
+            t[np.argmin(v)] for t, v in
+            zip(np.split(t_below, breaks), np.split(v_below, breaks))
+        ])
+        outlier_dict["event_time"].append(min_times)
+        outlier_dict["n_clusters"].append(np.repeat(len(values), event_counts))
+
+    logging.info(
+        f"Scanned {n_scanned} clusters in {len(file_list)} files "
+        f"({n_nonfinite} NaN skipped)."
+    )
     return outlier_dict
 
 class resolve_oulier_config():
