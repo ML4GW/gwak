@@ -7,11 +7,25 @@ import h5py
 import torch
 
 from ml4gw.distributions import PowerLaw
-from ml4gw.waveforms import SineGaussian, IMRPhenomPv2, Gaussian, GenerateString, WhiteNoiseBurst
+from ml4gw.waveforms import (
+    SineGaussian,
+    IMRPhenomPv2,
+    Gaussian,
+    GenerateString,
+    WhiteNoiseBurst
+)
 
 from train.dataloader import SignalDataloader
-from data.prior import SineGaussianBBC, LAL_BBHPrior, GaussianBBC, CuspBBC, KinkBBC, KinkkinkBBC, WhiteNoiseBurstBBC
-from transforms import frequency_cos_similarity
+from trainer.prior import (
+    SineGaussianBBC,
+    LAL_BBHPrior,
+    GaussianBBC,
+    CuspBBC,
+    KinkBBC,
+    KinkkinkBBC,
+    WhiteNoiseBurstBBC
+)
+from transforms.preprocess import FeatureExtractor
 
 device = torch.device('cuda') if torch.cuda.is_available() else 'cpu'
 
@@ -83,14 +97,20 @@ def load_saved_dataset(path):
 if __name__=='__main__':
 
     parser = argparse.ArgumentParser(description='Process and merge ROOT files into datasets.')
-    parser.add_argument('--embedding-model', type=str, default=None)
-    parser.add_argument('--data-dir', type=str)
+
+    parser.add_argument('--data_tag', type=str)
     parser.add_argument('--config', type=str)
     parser.add_argument('--ifos', type=str)
+
+    parser.add_argument('--embedding-model', type=str, default=None)
     parser.add_argument('--embeddings', type=str)
     parser.add_argument('--labels', type=str)
     parser.add_argument('--correlations', type=str)
-    parser.add_argument('--coh_mode', type=str)
+    parser.add_argument(
+        '--latent', type=str, default=None,
+        help='Optional .npy for the latent vector [embedding | correlations] (needs --correlations).'
+    )
+    parser.add_argument('--feature_mode', type=str)
     parser.add_argument('--glitch-root', type=str)
     parser.add_argument('--means', type=str, default=None)
     parser.add_argument('--stds', type=str, default=None)
@@ -103,7 +123,7 @@ if __name__=='__main__':
     args = parser.parse_args()
 
     embed_model = torch.jit.load(args.embedding_model)
-    embed_model.eval()
+    _ = embed_model.eval()
     embed_model.to(device=device)
 
     with open(args.config, 'r') as f:
@@ -112,13 +132,15 @@ if __name__=='__main__':
     sample_rate = config['data']['init_args']['sample_rate']
     kernel_length = config['data']['init_args']['kernel_length']
     psd_length = config['data']['init_args']['psd_length']
+    psd_length = 16
     fduration = config['data']['init_args']['fduration']
     fftlength = config['data']['init_args']['fftlength']
     batch_size = config['data']['init_args']['batch_size']
+    batch_size = 512
     batches_per_epoch = 2000000
     num_workers = 0
     data_saving_file = config['data']['init_args']['data_saving_file']
-
+    feature_extractor = FeatureExtractor(mode="corr21").to(device)
     duration = fduration + kernel_length
     if args.signal_type in ['All', 'ALL', 'all']:
         signal_classes = [
@@ -210,12 +232,12 @@ if __name__=='__main__':
 
             labels_chunk = labels_arr[start:end] if labels_arr is not None else None
 
-            embeddings = embed_model(processed).detach().cpu().numpy()
+            embeddings = embed_model(processed).numpy(force=True)
+            embeddings = np.random.rand(*embeddings.shape)
             if args.correlations:
-                correlations = frequency_cos_similarity(
+                correlations = feature_extractor(
                     processed,
-                    mode=args.coh_mode
-                ).cpu().detach().numpy()
+                ).numpy(force=True)
 
             if labels_chunk is None:
                 labels_chunk = -1 * np.ones((embeddings.shape[0],), dtype=np.int32)
@@ -236,7 +258,7 @@ if __name__=='__main__':
         with torch.no_grad():
             loader = SignalDataloader(
                 signal_classes, priors, waveforms, extra_kwargs,
-                data_dir=args.data_dir,
+                data_tag=args.data_tag,
                 sample_rate=sample_rate,
                 kernel_length=kernel_length,
                 psd_length=psd_length,
@@ -264,48 +286,53 @@ if __name__=='__main__':
                 clean_batch = clean_batch.to(device)
                 glitch_batch = glitch_batch.to(device)
 
-                processed, labels, _, _ = loader.on_after_batch_transfer([clean_batch, glitch_batch], None, local_test=True)
-
+                processed, labels, _, _, _ = loader.on_after_batch_transfer(
+                    [clean_batch, glitch_batch],
+                    None, local_test=True
+                )
+                del clean_batch, glitch_batch
+                torch.cuda.empty_cache()
                 if processed.shape[0] == 0:
-                    del clean_batch, glitch_batch
-                    torch.cuda.empty_cache()
                     continue
-                embeddings = embed_model(processed).cpu().detach().numpy()
-                if args.correlations:
-                    correlations = frequency_cos_similarity(
-                        processed,
-                        mode=args.coh_mode
-                    ).cpu().detach().numpy()
+                embeddings = embed_model(processed).numpy(force=True)
+                correlations = feature_extractor(
+                    processed,
+                ).numpy(force=True)
 
-                all_labels.append(labels.cpu().detach().numpy())
+                # Save inputs
+                all_labels.append(labels.numpy(force=True))
                 all_embeddings.append(embeddings)
-                if args.correlations:
-                    all_correlations.append(correlations)
+                all_correlations.append(correlations)
 
-                del clean_batch, glitch_batch, processed, embeddings
+                del processed, embeddings
                 torch.cuda.empty_cache()
 
 
     # ---------- save outputs ----------
-    all_labels = np.concatenate(all_labels, axis=0) if len(all_labels) else np.empty((0,), dtype=np.int32)
-    all_embeddings = np.concatenate(all_embeddings, axis=0) if len(all_embeddings) else np.empty((0, 0), dtype=np.float32)
-    if args.correlations:
-        all_correlations = np.concatenate(all_correlations, axis=0) if len(all_correlations) else np.empty((0, 1), dtype=np.float32)
+    all_labels = (
+        np.concatenate(all_labels, axis=0)
+        if len(all_labels)
+        else np.empty((0,), dtype=np.int32)
+    )
+    all_embeddings = (
+        np.concatenate(all_embeddings, axis=0)
+        if len(all_embeddings)
+        else np.empty((0, 0), dtype=np.float32)
+    )
+    all_correlations = (
+        np.concatenate(all_correlations, axis=0)
+        if len(all_correlations)
+        else np.empty((0, 1), dtype=np.float32)
+    )
+
     saving_dir = Path(args.labels).parent
     saving_dir.mkdir(parents=True, exist_ok=True)
-    np.save(args.labels, all_labels)
-    print('Labels shape', all_labels.shape)
 
     np.save(args.embeddings, all_embeddings)
     print('Embeddings shape', all_embeddings.shape)
 
-    if args.correlations:
-        np.save(args.correlations, all_correlations)
-        print('Correlation shape', all_correlations.shape)
+    np.save(args.correlations, all_correlations)
+    print('Correlation shape', all_correlations.shape)
 
-    means = np.mean(all_embeddings, axis=0) if all_embeddings.size else np.array([])
-    stds = np.std(all_embeddings, axis=0) if all_embeddings.size else np.array([])
-    if args.means is not None:
-        np.save(args.means, means)
-    if args.stds is not None:
-        np.save(args.stds, stds)
+    np.save(args.labels, all_labels)
+    print('Labels shape', all_labels.shape)

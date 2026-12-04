@@ -6,14 +6,16 @@ authors = [
     { name = "Andy Chen", email = "andy.c.80297@gmail.com" }
 ]
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
+    "access",
     "lightning==2.6.5",
     "jsonargparse[signatures]>=4.27.7",
     "trainer",
     "transforms",
+    "lightray",
+    "machinery",
     "ml4gw",
-    "data",
     "h5py==3.16.0",
     "scikit-learn>=1.7.2",
     "einops==0.8.2",
@@ -23,6 +25,8 @@ dependencies = [
     "scipy==1.11.4",
     "pandas==2.3.3",
     "nflows>=0.14",
+    "cowsay>=6.1",
+    "pelicanfs>=1.5.0",
 ]
 
 
@@ -36,6 +40,8 @@ dev = [
 
 [tool.uv]
 extra-index-url = ["https://pypi.nvidia.com/"]
+# ml4gw pins numpy<2; newer pyarrow (pulled in by lightray) requires numpy>=2
+constraint-dependencies = ["pyarrow<22"]
 
 [[tool.uv.index]]
 name = "torch"
@@ -43,14 +49,16 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.uv.sources]
+access = {path = "../../libs/access", editable = true }
+machinery = {path = "../../libs/machinery", editable = true }
+lightray = { path = "../../lightray", editable = true }
 ml4gw = { path = "../../ml4gw", editable = true }
-data = { path = "../data", editable = true }
 trainer = {path = "../../libs/trainer", editable = true }
 transforms = {path = "../../libs/transforms", editable = true }
-
-[tool.hatch.build.targets.wheel]
-packages = ["train"]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["train"]

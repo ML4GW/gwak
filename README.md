@@ -61,26 +61,19 @@ $ uv tool install snakemake==9.23.1
 $ git clone git@github.com:ML4GW/gwak.git
 $ cd gwak
 $ snakemake -c1 gwak_init
+$ snakemake -c1 build_containers
 ```
+If you are on CIT and need to send the image to OSDF, use `snakemake -c1 build_containers_to_osdf` instead.
 After the initialization, you can check the path settings via `snakemake -c1 gwak_info`. 
 
 Now you are ready to *gwak*! You can run the training by doing
 ```
 $ snakemake -c1 train_all
 ```
+Use `snakemake -c1 condor_train_all` to get specified computational resource if you are on CIT.
 For testing by  
 ```
 $ snakemake -c1 scan_all
 $ snakemake -c1 benchmark
 ```
-
-### Third: Run GWAK's with containers ###
-
-#### Experimental ####
-
-Run with container. 
-```
-$ snakemake -c1 build_containers
-$ snakemake -c1 production_export
-```
-The result will from the container will redirect to `GWAK_CONTAIN_OUTPUT_DIR`.
+It will genrate timeslide distribution and detection performance at `GWAK_LOUVRE_DIR`.
