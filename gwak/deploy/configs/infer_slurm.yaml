@@ -4,7 +4,7 @@ slurm_kwargs:
   job-name: null
   output: null
   error: null
-  partition: gpu_requeue # Sever dependent
+  partition: iaifi_gpu_requeue # Sever dependent
   nodes: 1
   tmp: 10G
   gpu_card: null
@@ -34,7 +34,7 @@ ana_data: BBC_AnalysisReady_Cat12
 data_format: h5 # gwf
 shifts: [0, 1]
 project: combination
-grpc_port: 8001
+grpc_port: 9001
 image: hermes/tritonserver:23.01
 # image: /fred/oz016/Andy/tritonserver_23.01.sif # Sever dependent
 model_repo_dir: null

@@ -36,9 +36,10 @@ from typing import Union
 
 from scipy import signal
 from transforms import TorchBandpassFIR, hrrs_value, CCSN_Injector, load_h5_as_dict
+from transforms import get_column_indices
 from machinery.loggers import gwak_logger, Pathfinder
-from machinery import gwak_data_dir, gwak_dir
-
+from machinery import gwak_data_dir, gwak_dir, gwak_output_dir
+ 
 def get_filt_coeffs(freq_low, freq_high, sample_rate, output="ba", order=3):
     coeffs = []
     for Wn in zip(freq_low, freq_high):
@@ -52,32 +53,60 @@ def get_filt_coeffs(freq_low, freq_high, sample_rate, output="ba", order=3):
 class EmbeddingLoader(pl.LightningDataModule):
     def __init__(
         self,
-        embedding_path,
-        labels_path=None,
-        features_path=None,
+        ifo,
+        data_ver,
+        model_version,
         val_split=0.2,
         batch_size=32,
         num_workers=0
     ):
         super().__init__()
-        self.embedding_path = Path(embedding_path)
-        self.labels_path = Path(labels_path) if labels_path else None
-        self.features_path = Path(features_path) if features_path else None
+
+        # self.embedding_path = Path(embedding_path)
+
+        self.ifo = ifo
+        self.data_ver = data_ver
+        self.model_version = model_version
         self.val_split = val_split
         self.batch_size = batch_size
         self.num_workers = num_workers
 
+
     def setup(self, stage=None):
 
-        if self.trainer.lightning_module.feats_mode == "embedding":
-            self.inputs_data_path = self.embedding_path
-            self.contexts_data_path = self.features_path
-        else:
-            self.inputs_data_path = self.features_path
-            self.contexts_data_path = self.embedding_path
 
-        inputs = torch.tensor(np.load(self.inputs_data_path), dtype=torch.float32)
-        contexts = torch.tensor(np.load(self.contexts_data_path), dtype=torch.float32)
+        trainer_module = self.trainer.lightning_module
+        feature_mode = trainer_module.feature_mode
+        data_cols = get_column_indices(feature_mode)
+        feature_dir = gwak_output_dir(
+            f"data/{self.ifo}/{self.data_ver}/{self.model_version}_corr21/noise"
+        )
+
+        self.embedding_path = feature_dir("embeddings.npy")
+        self.features_path = feature_dir("correlations.npy")
+        self.labels_path = feature_dir("correlations.npy")
+
+        if trainer_module.feats_mode == "embedding":
+
+            inputs = torch.as_tensor(
+                np.load(self.embedding_path, mmap_mode="r"),
+                dtype=torch.float32
+            )
+            contexts = torch.as_tensor(
+                np.load(self.features_path, mmap_mode="r")[:, data_cols],
+                dtype=torch.float32
+            )
+        else:
+            inputs = torch.as_tensor(
+                np.load(self.features_path, mmap_mode="r")[:, data_cols],
+                dtype=torch.float32
+            )
+            contexts = torch.as_tensor(
+                np.load(self.embedding_path, mmap_mode="r"),
+                dtype=torch.float32
+            )
+
+
         assert len(inputs) == len(contexts), "x and c must have the same number of samples"
         dataset = TensorDataset(inputs, contexts)
         self.inputs_mean = inputs.mean(0)
@@ -90,7 +119,7 @@ class EmbeddingLoader(pl.LightningDataModule):
         elif self.labels_path and self.labels_path.exists():
             self.features_mean = torch.zeros(1)
             self.features_std = torch.ones(1)
-            labels = torch.tensor(np.load(self.labels_path), dtype=torch.float32)
+            labels = torch.from_numpy(np.load(self.labels_path), dtype=torch.float32)
             assert len(embd) == len(labels), "x and l must have the same number of samples"
             dataset = TensorDataset(embd, labels)
         else:

@@ -55,6 +55,16 @@ rule build_containers:
             ]
         )
 
+rule build_containers_to_osdf:
+    input:
+        expand(rules.build_project_container_to_osdf.output,
+            project_name=[
+                # "data",
+                "train",
+                "deploy"
+            ]
+        )
+
 rule pull_all:
     input:
         expand(rules.pull_data_from_segments.output,
@@ -62,9 +72,9 @@ rule pull_all:
                 # "o4.strain",
                 "o4.cat3-strain",
                 # 'o4b.bbc-background-2',
-                # 'o4b.short-0-2', 
-                # 'o4b.short-1-2', 
-                # 'o4b.short-0-0', 
+                # 'o4b.short-0-2',
+                # 'o4b.short-1-2',
+                # 'o4b.short-0-0',
                 # 'o4b.short-1-0'
             ],
             ifos=ifos_list
