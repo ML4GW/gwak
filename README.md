@@ -52,7 +52,7 @@ If you **do have** `Miniconda` already installed on your machine, follow those s
 ### First: Install uv, python, Snakemake at base eviroment  ###
 You might need to remove the base snakemake if you have one already. 
 ```
-$ curl -LsSf https://astral.sh/uv/install.sh | sh
+$ curl -LsSf https://astral.sh/uv/0.13.9/install.sh | sh
 $ uv python install 3.11
 $ uv tool install snakemake==9.23.1
 ```

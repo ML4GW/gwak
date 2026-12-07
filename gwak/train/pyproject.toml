@@ -6,39 +6,39 @@ authors = [
     { name = "Andy Chen", email = "andy.c.80297@gmail.com" }
 ]
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.12"
 dependencies = [
     "access",
     "lightning==2.6.5",
-    "jsonargparse[signatures]>=4.27.7",
+    "jsonargparse[signatures]==4.52.0",
     "trainer",
     "transforms",
     "lightray",
     "machinery",
     "ml4gw",
     "h5py==3.16.0",
-    "scikit-learn>=1.7.2",
+    "scikit-learn==1.9.0",
     "einops==0.8.2",
     "matplotlib==3.7.5",
     "wandb==0.28.0",
-    "lalsuite>=7.26.15",
+    "lalsuite==7.26.15",
     "scipy==1.11.4",
     "pandas==2.3.3",
-    "nflows>=0.14",
-    "cowsay>=6.1",
-    "pelicanfs>=1.5.0",
+    "nflows==0.14",
+    "cowsay==6.1",
+    "pelicanfs==1.5.0",
 ]
 
 
 [dependency-groups]
 dev = [
-    "pytest~=7.0",
-    "ipykernel>=7.1.0",
-    "jupyter>=1.0.0,<2",
-    "pytest~=7.3",
+    "pytest==7.4.4",
+    "ipykernel==7.3.0",
+    "jupyter==1.1.1",
 ]
 
 [tool.uv]
+add-bounds = "exact"
 extra-index-url = ["https://pypi.nvidia.com/"]
 # ml4gw pins numpy<2; newer pyarrow (pulled in by lightray) requires numpy>=2
 constraint-dependencies = ["pyarrow<22"]
