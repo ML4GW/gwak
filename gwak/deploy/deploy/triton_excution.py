@@ -9,8 +9,13 @@ from pathlib import Path
 from jsonargparse import ArgumentParser, ActionConfigFile
 
 from hermes.aeriel.client import InferenceClient
-from infer_data import Sequence, CCSN_Waveform_Projector, load_h5_as_dict
-from deploy.libs import gwak_logger, get_seg_start_end
+from infer_data import (
+    Sequence,
+    CCSN_Waveform_Projector
+)
+from machinery import gwak_logger
+from infer_modules import get_seg_start_end, load_h5_as_dict
+from infer_modules.postprocess import tophat_integrate, cluster_events
 
 
 EXTREME_CCSN = [
@@ -35,6 +40,8 @@ def run_infer(
     sample_rate:int=4096,
     inference_sampling_rate:float=1,
     dim_split: list=[6,1,1],
+    integration_window_length: float=1.0,
+    cluster_window_length: float=8.0,
     **kwargs
 ):
 
@@ -101,6 +108,24 @@ def run_infer(
 
         gwak_value = result[0]
         print(f"{gwak_value.shape = }")
+        # Drop the PSD warm-up before integrating, as aframe does
+        # (Postprocessor.__call__: y = y[self.offset:]), so warm-up
+        # values never enter the top-hat window.
+        stream_cut = int(inference_sampling_rate * psd_length)
+        gwak_value_tophat = tophat_integrate(
+            gwak_value[stream_cut:, -1],
+            inference_sampling_rate=inference_sampling_rate,
+            integration_window_length=integration_window_length,
+        )
+        cluster_idx, cluster_values = cluster_events(
+            gwak_value_tophat,
+            inference_sampling_rate=inference_sampling_rate,
+            cluster_window_length=cluster_window_length,
+            lower_is_louder=True,
+        )
+        # GPS time of gwak_value_tophat[i]; same convention as
+        # trigger_io: start + (index + stream_cut) / infer_sample_rate
+        cluster_times = seg_start + (cluster_idx + stream_cut) / inference_sampling_rate
         # embedding = result[0][:, 0:roll_idx[0]]
         # f_coh = result[0][:, roll_idx[0]:roll_idx[1]]
         # gwak_value = result[0][:, roll_idx[1]:roll_idx[2]]
@@ -116,6 +141,29 @@ def run_infer(
             f.attrs["GPS_start"] = sequence.gps_start
         except Exception as e:
             logging.info(f"{type(e).__name__}") 
+
+    # Top-hat integrated stream and its clusters go to a sibling
+    # directory so unpack_timeslide's inference_result/*.h5 glob
+    # never picks them up.
+    cluster_dir = result_dir.parent / "cluster_result"
+    cluster_dir.mkdir(parents=True, exist_ok=True)
+    cluster_file = cluster_dir / file_name
+    logging.info(f"Collecting clusters to {cluster_file.resolve()}")
+
+    with h5py.File(cluster_file, "w") as f:
+        # gwak_events[i] corresponds to gwak_value[stream_cut + i, -1]
+        f.create_dataset("gwak_events", data=gwak_value_tophat)
+        f.create_dataset("cluster_index", data=cluster_idx)
+        f.create_dataset("cluster_value", data=cluster_values)
+        f.create_dataset("cluster_time", data=cluster_times)
+        f.attrs["stream_cut"] = stream_cut
+        f.attrs["inference_sampling_rate"] = inference_sampling_rate
+        f.attrs["integration_window_length"] = integration_window_length
+        f.attrs["cluster_window_length"] = cluster_window_length
+        f.attrs["seg_start"] = seg_start
+        f.attrs["seg_end"] = seg_end
+        f.attrs["shifts"] = np.asarray(shifts, dtype=float)
+        f.attrs["Tb"] = len(gwak_value_tophat) / inference_sampling_rate
 
 if __name__ == "__main__":
     

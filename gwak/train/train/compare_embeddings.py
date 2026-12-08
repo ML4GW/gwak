@@ -11,9 +11,25 @@ from tqdm import tqdm
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import roc_curve, auc
 
-from ml4gw.waveforms import SineGaussian, MultiSineGaussian, IMRPhenomPv2, Gaussian, GenerateString, WhiteNoiseBurst
+from ml4gw.waveforms import (
+    SineGaussian,
+    MultiSineGaussian,
+    IMRPhenomPv2,
+    Gaussian,
+    GenerateString,
+    WhiteNoiseBurst
+)
 from train.dataloader import SignalDataloader
-from data.prior import SineGaussianBBC, MultiSineGaussianBBC, LAL_BBHPrior, GaussianBBC, CuspBBC, KinkBBC, KinkkinkBBC, WhiteNoiseBurstBBC
+from trainer.prior import (
+    SineGaussianBBC,
+    MultiSineGaussianBBC,
+    LAL_BBHPrior,
+    GaussianBBC,
+    CuspBBC,
+    KinkBBC,
+    KinkkinkBBC,
+    WhiteNoiseBurstBBC
+)
 from train.plotting import make_corner
 
 
@@ -146,7 +162,7 @@ if __name__ == '__main__':
     clean_batch = clean_batch.to(device)
     glitch_batch = glitch_batch.to(device)
 
-    processed, labels, _ = loader.on_after_batch_transfer([clean_batch, glitch_batch], None, local_test=True)
+    processed, labels, _, _, _ = loader.on_after_batch_transfer([clean_batch, glitch_batch], None, local_test=True)
     labels = labels.detach().cpu().numpy()
     binary_labels = (~np.isin(labels, [10, 11])).astype(int)
 
