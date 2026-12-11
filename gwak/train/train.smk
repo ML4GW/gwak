@@ -474,15 +474,10 @@ rule make_signal_embeddings:
             ifo_mode="{ifo_mode}",
             data_ver="{data_ver}",
             cl_config="{cl_config}",
-        ),
-        data_dir = lambda wildcards: directory(
-            DATA_DIR
-            / wildcards.ifo_mode
-            / data_ver_to_path[wildcards.data_ver]
         )
     output:
         precom_data_dir = directory(
-            OUTPUT_DIR / "data/{ifo_mode}/{data_ver}/{cl_config}_{coh_mode}/all"
+            OUTPUT_DIR / "data/{ifo_mode}/{data_ver}/{cl_config}/all"
         )
     params:
         gwak_env = GWAK_ROOT / ".gwak/env.sh",
@@ -492,22 +487,20 @@ rule make_signal_embeddings:
         ),
         data_tag = lambda wildcards: data_ver_to_path[wildcards.data_ver],
     shell:
-        'source {params.gwak_env}; uv run \
+        "source {params.gwak_env}; uv run \
             --project {params.pyproject} python {input.arg} \
-            --data_tag {params.data_tag} \
-            --ifos {wildcards.ifo_mode} \
             --config {input.config} \
+            --ifos {wildcards.ifo_mode} \
+            --data_tag {params.data_tag} \
             --embedding-model {input.embedding_model} \
-            --feature_mode {wildcards.coh_mode} \
             --glitch-root {params.omicron} \
+            --embeddings {output.precom_data_dir}/embeddings.npy \
+            --correlations {output.precom_data_dir}/correlations.npy \
+            --labels {output.precom_data_dir}/labels.npy \
             --means {output.precom_data_dir}/means.npy \
             --stds {output.precom_data_dir}/stds.npy \
-            --embeddings {output.precom_data_dir}/embeddings.npy \
-            --labels {output.precom_data_dir}/labels.npy \
-            --correlations {output.precom_data_dir}/correlations.npy \
-            --latent {output.precom_data_dir}/latent.npy \
             --signal-type all \
-            --nevents 100000 '
+            --nevents 100000"
 
 # rule compare_embeddings:
 #     input:

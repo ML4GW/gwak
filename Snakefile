@@ -20,20 +20,16 @@ ana_ver_list = [
 ]
 ifos_list = ["HL"]
 data_ver_list = [
-    "O4b_cat1-loud_glitch",
+    "O4b_cat1-loud_g-16_psd"
 ]
 cl_config_list = [
-    "ResNet_6d_narrow_band",
-    # "StratRes_TF_gwak",       # SNR-stratified residual child (gwak/train/README_stratres.md); use with fm "Mahalanobis"
+    "StratRes_TF_gwak",       # SNR-stratified residual child (gwak/train/README_stratres.md); use with fm "Mahalanobis"
 ]
 coh_mode_list = [
     "selected-9",
 ]
 fm_config_list = [
-    # "NF_em-feature_context",
-    "NF_features-no_context.test",
-    # "NF_features-em_context",
-    # "Mahalanobis",            # Mahalanobis distance from the background (gwak/train/train/mahalanobis.py)
+    "Mahalanobis",            # Mahalanobis distance from the background (gwak/train/train/mahalanobis.py)
 ]
 noise_run_list = [
     "one_decade"

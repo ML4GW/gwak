@@ -60,12 +60,12 @@ data:
       - null # Glitch
     sample_rate: 4096
     kernel_length: 1.0
-    psd_length: 64
+    psd_length: 16
     fduration: 2
     fftlength: 2
     batch_size: 512
     batches_per_epoch: 326   # 50 x 326 steps of 512, the schedule of the reference training
-    num_workers: 4
+    num_workers: 16
     data_saving_file: null
     anneal_snr: false
     snr_prior:
