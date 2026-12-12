@@ -110,6 +110,7 @@ def gwf_safe_read(
     """
     if isinstance(files, (str, Path)):
         source = [source]
+        files = [files]
 
     # Keep one copy of each frame (datafind can return the same file
     # from several locations) and order them in time.
@@ -167,7 +168,11 @@ def gwf_safe_read(
         ) from exc
     del pieces
 
-    if strain.span[0] > start or strain.span[1] < end:
+    coverage_tolerance = 1e-6
+    if (
+        strain.span[0] - start > coverage_tolerance
+        or end - strain.span[1] > coverage_tolerance
+    ):
         raise RuntimeError(
             f"Frame data for {name} covers {tuple(strain.span)}, "
             f"requested ({start}, {end})"
