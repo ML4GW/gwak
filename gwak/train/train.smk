@@ -450,7 +450,7 @@ rule make_offline_dataset:
         gwak_env = GWAK_ROOT / ".gwak/env.sh",
         pyproject = GWAK_ROOT / "gwak/train/pyproject.toml",
         ifo_mode = 'HL',
-        num_samples = 5_000,
+        num_samples = 50_000,
         # dataset = 'train',
         # dataset = 'val',
         dataset = 'test',

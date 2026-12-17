@@ -17,9 +17,11 @@ include: GWAK_ROOT / "gwak/postselection/postselection.smk"
 # Working config
 ana_ver_list = [
     "O4b_gwak_cat12"
+    "O4b_gwak_cat1-chunked"
 ]
 ifos_list = ["HL"]
 data_ver_list = [
+    "pseudo"
     "O4b_cat1-loud_g-16_psd"
 ]
 cl_config_list = [
@@ -32,7 +34,7 @@ fm_config_list = [
     "Mahalanobis",            # Mahalanobis distance from the background (gwak/train/train/mahalanobis.py)
 ]
 noise_run_list = [
-    "one_decade"
+    "one_month"
 ]
 foreground_run_list = [
     "bbc-short-0", "bbc-short-1"
@@ -102,7 +104,7 @@ rule condor_train_all:
 rule scan_all:
     input:
         expand(
-            rules.condor_infer.output,
+            rules.slurm_infer.output,
             ifo_mode=ifos_list,
             ana_ver=ana_ver_list,
             data_ver=data_ver_list,

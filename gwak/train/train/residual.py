@@ -51,6 +51,7 @@ class ResidualSupCon(pl.LightningModule):
         num_ifos: int = 2,
         d_output: int = 64,                     # width of one encoder; the child with join_parent exports 2 * d_output
         stage: str = "parent",
+        # Should named as parent model
         init_from: Optional[str] = None,        # parent model_JIT.pt (required for stage res)
         join_parent: bool = True,               # stage res: export [parent ; child] instead of the child alone
         max_label: int = 16,                    # size of the centroid table (SignalDataloader labels are 1..10)
@@ -86,16 +87,28 @@ class ResidualSupCon(pl.LightningModule):
         self.weight_decay = weight_decay
         self.pct_start = pct_start
         temperature = DEFAULT_TEMPERATURE[stage] if temperature is None else temperature
-        self.loss_function = SupervisedSimCLRLoss(temperature=temperature, contrast_mode="all",
-                                                  base_temperature=temperature)
-        encoder = TFEncoder(num_ifos=num_ifos, emb_dim=d_output, **(encoder_kwargs or {}))
+
+        self.loss_function = SupervisedSimCLRLoss(
+            temperature=temperature,
+            contrast_mode="all",
+            base_temperature=temperature
+        )
+
+        encoder = TFEncoder(
+            num_ifos=num_ifos,
+            emb_dim=d_output,
+        )
+
         self.model = encoder
         if stage == "res":
             if init_from is None:
                 raise ValueError("stage res needs init_from (the parent model_JIT.pt)")
             load_encoder_weights(encoder, init_from)
             if join_parent:
-                self.model = JoinedTFEncoder(copy.deepcopy(encoder), encoder)
+                self.model = JoinedTFEncoder(
+                    copy.deepcopy(encoder),
+                    encoder
+                )
             self.register_buffer("mu", torch.zeros(max_label, d_output))
             self.register_buffer("mu_n", torch.zeros(max_label))
             self.register_buffer("mu_ready", torch.zeros((), dtype=torch.bool))
@@ -178,11 +191,24 @@ class ResidualSupCon(pl.LightningModule):
     def configure_optimizers(self):
         params = [p for p in self.parameters() if p.requires_grad]
         opt = torch.optim.AdamW(params, lr=self.lr, weight_decay=self.weight_decay)
-        sched = torch.optim.lr_scheduler.OneCycleLR(opt, self.lr,
-                                                    total_steps=int(self.trainer.estimated_stepping_batches),
-                                                    pct_start=self.pct_start)
-        return {"optimizer": opt, "lr_scheduler": {"scheduler": sched, "interval": "step", "frequency": 1}}
+        sched = torch.optim.lr_scheduler.OneCycleLR(
+            opt, self.lr,
+            total_steps=int(self.trainer.estimated_stepping_batches),
+            pct_start=self.pct_start
+        )
+        return {
+            "optimizer": opt,
+            "lr_scheduler": {
+                "scheduler": sched,
+                "interval": "step",
+                "frequency": 1
+            }
+        }
 
     def configure_callbacks(self) -> Sequence[pl.Callback]:
         from train.callback import ModelCheckpoint
-        return [ModelCheckpoint(monitor="val/loss", save_last=True, auto_insert_metric_name=False)]
+        return [ModelCheckpoint(
+            monitor="val/loss",
+            save_last=True,
+            auto_insert_metric_name=False
+        )]

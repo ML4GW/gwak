@@ -85,37 +85,47 @@ class TFEncoder(nn.Module):
         self.n_time = n_time
         self.standardize = standardize
         self.emb_dim = emb_dim
-        self.res = nn.ModuleList([_Resolution(n, n_freq, fmin, fmax, sample_rate) for n in nffts])
+        self.res = nn.ModuleList(
+            [_Resolution(n, n_freq, fmin, fmax, sample_rate) for n in nffts]
+        )
         c = 3 * len(nffts)
-        self.stem = nn.Sequential(nn.Conv2d(c, width[0], 3, 2, 1, bias=False), nn.BatchNorm2d(width[0]), nn.GELU())
+        self.stem = nn.Sequential(
+            nn.Conv2d(c, width[0], 3, 2, 1, bias=False),
+            nn.BatchNorm2d(width[0]),
+            nn.GELU()
+        )
         blocks = []
         c = width[0]
         for w in width[1:]:
             blocks.append(_Block2d(c, w, 2))
             c = w
         self.blocks = nn.Sequential(*blocks)
-        self.head = nn.Sequential(nn.Linear(2 * c, 256), nn.GELU(), nn.Linear(256, emb_dim))
+        self.head = nn.Sequential(
+            nn.Linear(2 * c, 256),
+            nn.GELU(),
+            nn.Linear(256, emb_dim)
+        )
 
     @torch.jit.export
-    def front(self, x):
+    def front(self, batch):
         """kernel (B, 2, T) -> spectrogram image (B, 3 * len(nffts), n_freq, n_time); no trainable weights"""
-        x = x.float()
+        batch = batch.float()
         if self.standardize:
-            x = (x - x.mean(-1, keepdim=True)) / (x.std(-1, unbiased=False, keepdim=True) + 1e-9)
+            batch = (batch - batch.mean(-1, keepdim=True)) / (batch.std(-1, unbiased=False, keepdim=True) + 1e-9)
         out: List[torch.Tensor] = []
-        for r in self.res:
-            out += r(x, self.n_time)
+        for res in self.res:
+            out += res(batch, self.n_time)
         return torch.stack(out, 1)
 
     @torch.jit.export
-    def trunk(self, s):
+    def trunk(self, batch):
         """spectrogram image -> embedding (B, emb_dim)"""
-        h = self.blocks(self.stem(s))
-        h = torch.cat([h.mean((-2, -1)), h.amax((-2, -1))], 1)
-        return self.head(h)
+        batch = self.blocks(self.stem(batch))
+        batch = torch.cat([batch.mean((-2, -1)), batch.amax((-2, -1))], 1)
+        return self.head(batch)
 
-    def forward(self, x):
-        return self.trunk(self.front(x))
+    def forward(self, batch):
+        return self.trunk(self.front(batch))
 
     def load_study_state_dict(self, sd):
         """Load a state dict of the reference implementation, whose filterbank

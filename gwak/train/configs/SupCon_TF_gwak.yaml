@@ -4,7 +4,7 @@
 seed_everything: 0
 trainer:
   callbacks:
-    - class_path: callback.ValidationCallback
+    - class_path: trainer.callbacks.ValidationCallback
   accelerator: gpu
   devices: [0]
   logger:
@@ -13,13 +13,13 @@ trainer:
       project: gwak2_embeddings
       entity: gwak
   log_every_n_steps: 10
-  max_epochs: 50
+  max_epochs: 25
   limit_val_batches: 10
   check_val_every_n_epoch: 1
   precision: 32   # the spectrogram front end needs fp32
 ckpt_path: null
 model:
-  class_path: cl_models.ResidualSupCon
+  class_path: train.cl_models.ResidualSupCon
   init_args:
     num_ifos: 2
     d_output: 64
@@ -32,7 +32,7 @@ model:
     weight_decay: 1e-4
     pct_start: 0.05
 data:
-  class_path: dataloader.SignalDataloader
+  class_path: train.dataloader.SignalDataloader
   init_args:
     signal_classes:
       - "SineGaussian"
@@ -47,8 +47,8 @@ data:
     waveforms:
       - class_path: ml4gw.waveforms.SineGaussian # SineGaussian
         init_args:
-          sample_rate: 0
-          duration: 2
+          sample_rate: 4096
+          duration: 3.0
       - class_path: ml4gw.waveforms.IMRPhenomPv2 # BBH
         init_args: {}
       - null # Background
@@ -68,6 +68,7 @@ data:
     num_workers: 16
     data_saving_file: null
     anneal_snr: false
+    data_tag: O4_MDC_background_snr-g10_16sec_psd
     snr_prior:
       class_path: ml4gw.distributions.PowerLaw
       init_args:

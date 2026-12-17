@@ -90,11 +90,11 @@ def main(
     # data_tag = "O4_MDC_background-chunked"
     data_dir = DATA_DIR / f"{data_tag}/{ifos}/"
     kernel_length = 1.0
-    psd_length = 64
+    psd_length = 16
     fduration = 2
     fftlength = kernel_length + fduration # 3
-    batch_size = 256
-    num_workers = 4
+    batch_size = 512
+    num_workers = 16
     duration = fduration + kernel_length
 
     OUTFILE = DATA_DIR / f"dataset_{dataset}_{ifos}_SR{int(sample_rate)}_kernel{kernel_length}_hrss_params.h5"
