@@ -38,7 +38,7 @@ def append_dataset(group, name, arr):
     if name not in group:
         group.create_dataset(
             name, data=arr, 
-            maxshape=(None, *arr.shape[1:]), chunks=True
+            maxshape=(None, *arr.shape[1:]), chunks=True, compression="lzf",
         )
     else:
         ds = group[name]

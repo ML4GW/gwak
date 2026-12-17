@@ -450,12 +450,12 @@ rule make_offline_dataset:
         gwak_env = GWAK_ROOT / ".gwak/env.sh",
         pyproject = GWAK_ROOT / "gwak/train/pyproject.toml",
         ifo_mode = 'HL',
-        num_samples = 50_000,
+        num_samples = 1_000_000,
         # dataset = 'train',
         # dataset = 'val',
         dataset = 'test',
         # data_tag = "O4b_cat1-loud_glitch"
-        data_tag = lambda wildcards: data_ver_to_path["O4b_cat1-loud_glitch"],
+        data_tag = lambda wildcards: data_ver_to_path["O4b_cat1-loud_g-16_psd"],
     shell:
         "source {params.gwak_env}; uv run \
             --project {params.pyproject} python {input.arg} \
