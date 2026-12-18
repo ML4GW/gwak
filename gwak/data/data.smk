@@ -6,6 +6,11 @@ ifo_configs = [
 ]
 segment_types = [
     "o4.strain",
+
+    "o4a.cat1-full_strain",
+    "o4b.cat1-full_strain",
+    "o4c.cat1-full_strain",
+
     "o4.cat3-strain",
     'o4b.bbc-background-0',
     'o4b.bbc-background-2',

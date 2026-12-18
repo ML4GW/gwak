@@ -17,6 +17,9 @@ ifos_to_ifo_num = {
 
 data_ver_to_path = {
     "pseudo": "pseudo_dataset",
+    "O4a": "O4a_cat1_background",
+    "O4b": "O4b_cat1_background",
+    "O4c": "O4c_cat1_background",
     "O4b_cat1": "O4_MDC_background", # Have omicron file
     "O4b_cat1-chunked": "O4_MDC_background-chunked",
     "O4b_cat1-loud_glitch": "O4_MDC_background_snr-g10",
@@ -27,6 +30,9 @@ data_ver_to_path = {
 
 ana_ver_to_path = {
     "gwak_pseudo": "pseudo_dataset",
+    "O4a_gwak": "O4a_cat1_background",
+    "O4b_gwak": "O4b_cat1_background",
+    "O4c_gwak": "O4c_cat1_background",
     "O4b_gwak_cat1": "O4_MDC_background", # Have omicron file
     "O4b_gwak_cat1-chunked": "O4_MDC_background_snr-g10_16sec_psd", # Have omicron file
     "O4b_gwak_cat12": "BBC_AnalysisReady_Cat12-katya",
