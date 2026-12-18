@@ -11,7 +11,9 @@ def cohmode_to_dim(feature_mode):
         "corr15": 15,
         "corr21": 21,
         "selected-9": 9,
-        "selected-8": 8
+        "selected-8": 8,
+        "SupCon_TF_gwak": 64,
+        "StratRes_TF_gwak": 128,
     }
 
     return feature_mode_to_dim_dict[feature_mode]

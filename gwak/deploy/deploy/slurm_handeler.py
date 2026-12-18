@@ -31,7 +31,7 @@ def slurm_infer_wrapper(
     data_format: str,
     shifts: list[float],
     project: str,
-    image: Optional[str] = None,
+    image: Pathfinder,
     grpc_port: int = 8001,
     fname: Optional[Pathfinder] = None,
     ana_data: Optional[str] = None,
@@ -80,14 +80,14 @@ def slurm_infer_wrapper(
     Tb = int(Tb)
     grpc_port = int(grpc_port)
     output_dir = gwak_output_dir()
+    image = image()
     deploy_dir = gwak_dir(suffix="gwak/deploy")()
     export_config_file = deploy_dir / "configs/export.yaml"
 
     ifo_str = ''.join(ifo[0] for ifo in ifos)
     prefix = f"{data_ver}/{cl_config}_{coh_mode}_{fm_config}"
     dim_split = [
-        0, # Embedding dimension
-        cohmode_to_dim(coh_mode),
+        cohmode_to_dim(cl_config),
         1
     ]
     # File handling

@@ -4,7 +4,7 @@ slurm_kwargs:
   job-name: null
   output: null
   error: null
-  partition: iaifi_gpu_requeue # Sever dependent
+  partition: iaifi_gpu,gpu_requeue # Sever dependent
   nodes: 1
   tmp: 10G
   gpu_card: null
@@ -35,8 +35,10 @@ data_format: h5 # gwf
 shifts: [0, 1]
 project: combination
 grpc_port: 9001
-image: hermes/tritonserver:23.01
-# image: /fred/oz016/Andy/tritonserver_23.01.sif # Sever dependent
+image:
+  class_path: gwak_image_dir
+  init_args:
+    suffix: tritonserver_25.06.sif
 model_repo_dir: null
 result_dir: null
 patients: 600 # Max seconds to wait for Triton to load models

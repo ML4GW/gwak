@@ -66,8 +66,8 @@ PATH_DEFAULTS = {
     "GWAK_LOG_DIR": lambda paths: paths["GWAK_OUTPUT_DIR"],
     "GWAK_BBC_SHORT_0_DATA_DIR": lambda paths: paths["GWAK_DATA_DIR"] / "O4_MDC_short-0",
     "GWAK_BBC_SHORT_1_DATA_DIR": lambda paths: paths["GWAK_DATA_DIR"] / "O4_MDC_short-1",
-    "IMAGE_DIR": lambda paths: Path.home() / "Container" / "GWAK",
-    "CONTAINER_OUTPUT_DIR": lambda paths: Path.home() / "Container" / "GWAK",
+    "GWAK_IMAGE_DIR": lambda paths: Path.home() / "Container" / "GWAK",
+    "GWAK_CONTAINER_OUTPUT_DIR": lambda paths: Path.home() / "Container" / "GWAK",
 }
 
 
@@ -147,8 +147,8 @@ LOUVRE_DIR                = Path(GWAK_PATHS["GWAK_LOUVRE_DIR"])
 LOG_DIR                   = Path(GWAK_PATHS["GWAK_LOG_DIR"])
 BBC_SHORT_0_DATA_DIR      = Path(GWAK_PATHS["GWAK_BBC_SHORT_0_DATA_DIR"])
 BBC_SHORT_1_DATA_DIR      = Path(GWAK_PATHS["GWAK_BBC_SHORT_1_DATA_DIR"])
-IMAGE_DIR                 = Path(GWAK_PATHS["IMAGE_DIR"])
-CONTAINER_OUTPUT_DIR      = Path(GWAK_PATHS["CONTAINER_OUTPUT_DIR"])
+IMAGE_DIR                 = Path(GWAK_PATHS["GWAK_IMAGE_DIR"])
+CONTAINER_OUTPUT_DIR      = Path(GWAK_PATHS["GWAK_CONTAINER_OUTPUT_DIR"])
 CONDA_ENV_NAME = config.get("conda_env_name", "gwak-data")
 
 # Make file

@@ -16,13 +16,13 @@ include: GWAK_ROOT / "gwak/postselection/postselection.smk"
 
 # Working config
 ana_ver_list = [
-    "O4b_gwak_cat12"
-    "O4b_gwak_cat1-chunked"
+    "gwak_pseudo",
+    # "O4b_gwak_cat1-chunked"
 ]
 ifos_list = ["HL"]
 data_ver_list = [
-    "pseudo"
-    "O4b_cat1-loud_g-16_psd"
+    "pseudo",
+    # "O4b_cat1-loud_g-16_psd"
 ]
 cl_config_list = [
     "StratRes_TF_gwak",       # SNR-stratified residual child (gwak/train/README_stratres.md); use with fm "Mahalanobis"

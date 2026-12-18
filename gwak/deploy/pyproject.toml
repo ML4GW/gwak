@@ -6,48 +6,51 @@ authors = [
     { name = "Andy Chen", email = "andy.c.80297@gmail.com" }
 ]
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.13"
 dependencies = [
     "access",
-    "bokeh>=3.8.2",
-    "cowsay>=6.1",
-    "h5py>=3.15.1",
-    "jsonargparse>=4.45.0",
-    "matplotlib>=3.10.8",
+    "bokeh==3.8.2",
+    "cowsay==6.1",
+    "h5py==3.15.1",
+    "jsonargparse==4.45.0",
+    "matplotlib==3.10.8",
     "ml4gw",
     "ml4gw-hermes",
-    "onnx>=1.17.0",
-    "pyrate-limiter>=4.0.2",
-    "scipy>=1.15.3",
-    "torch==2.7.1",
-    "torchaudio==2.7.1",
-    "tqdm>=4.67.1",
+    "onnx==1.17.0",
+    "pyrate-limiter==4.0.2",
+    "scipy==1.17.0",
+    "torch==2.15.0",
+    # torchaudio is in maintenance mode; 2.11.1 is the final release and is
+    # built on the torch stable ABI (py3-none wheel), so it runs on torch>=2.11
+    "torchaudio==2.11.1",
+    "tqdm==4.67.1",
     "infer_modules",
     "machinery",
     "transforms",
     "psutil==7.2.1",
-    "pelicanfs>=1.5.0",
+    "pelicanfs==1.5.0"
 ]
 
 [dependency-groups]
 dev = [
-    "pytest~=7.0",
-    "ipykernel>=7.1.0",
-    "jupyter>=1.0.0,<2",
-    "pytest~=7.3",
+    "pytest==7.4.4",
+    "ipykernel==7.1.0",
+    "jupyter==1.1.1",
+    "pytest==7.4.4",
 ]
 
 [tool.uv]
+add-bounds = "exact"
 extra-index-url = ["https://pypi.nvidia.com/"]
 
 [[tool.uv.index]]
-name = "pytorch-cu128"
-url = "https://download.pytorch.org/whl/cu128"
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
 explicit = true
 
 [tool.uv.sources]
-torch = { index = "pytorch-cu128" }
-torchaudio = { index = "pytorch-cu128" }
+torch = { index = "pytorch-cu132" }
+# torchaudio 2.11.1 is not on the cu132 index; it is pulled from PyPI
 ml4gw = { path = "../../ml4gw", editable = true }
 ml4gw-hermes = { path = "../../hermes", editable = true }
 
