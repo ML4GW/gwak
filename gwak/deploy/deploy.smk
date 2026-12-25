@@ -167,6 +167,10 @@ rule slurm_infer:
     input:
         arg = GWAK_ROOT / "gwak/deploy/deploy/cli.py",
         config = GWAK_ROOT / "gwak/deploy/configs/infer_slurm.yaml",
+        osdf_segments = lambda wildcards: (
+            OUTPUT_DIR
+            / f"data/segments.{ana_ver_to_seg_config[wildcards.ana_ver]}-{wildcards.ifo_mode}.npy"
+    )
     output:
             OUTPUT_DIR / "infer"
             / "{ifo_mode}/{ana_ver}/{data_ver}"
@@ -188,7 +192,8 @@ rule slurm_infer:
             --coh_mode {wildcards.coh_mode} \
             --fm_config {wildcards.fm_config} \
             --run_name {wildcards.run_name} \
-            --Tb {params.timeslide}"
+            --Tb {params.timeslide} \
+            --osdf_segments {input.osdf_segments}"
 
 
 ##--- Summary ---##

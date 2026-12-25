@@ -2,6 +2,7 @@ import shutil
 import logging
 import subprocess
 import time
+import numpy as np
 from typing import Optional
 
 from machinery import gwak_logger, Pathfinder
@@ -16,7 +17,7 @@ from machinery.slurm_tools import (
     write_export_config,
     write_infer_core_config
 )
-from infer_data import get_shifts_meta_data
+from infer_modules.time_slides import get_shifts_meta_data, get_num_shifts_from_Tb
 from transforms import cohmode_to_dim
 
 def slurm_infer_wrapper(
@@ -34,6 +35,7 @@ def slurm_infer_wrapper(
     image: Pathfinder,
     grpc_port: int = 8001,
     fname: Optional[Pathfinder] = None,
+    osdf_segments: Optional[str] = None,
     ana_data: Optional[str] = None,
     model_repo_dir: Optional[Pathfinder] = None,
     result_dir: Optional[Pathfinder] = None,
@@ -116,10 +118,18 @@ def slurm_infer_wrapper(
 
     # Sequence preperation
     logging.info(f"Estimating required time slide to apply.")
-    num_shifts, fnames, segments = get_shifts_meta_data(
-        fname, Tb, shifts, data_format
-    )
-    fnames = [str(p) for p in fnames]
+    if osdf_segments:
+        fnames = []
+        segments = np.load(osdf_segments).tolist()
+        num_shifts = get_num_shifts_from_Tb(segments, Tb, max(shifts))
+
+        for seg in segments:
+            fnames.append(
+                f"/scratch/Data/GWAK_data/{ifo_str}/{ana_data}/background-{seg[0]}-{seg[1]-seg[0]}.h5"
+            )
+    else:
+        num_shifts, fnames, segments = get_shifts_meta_data(fname, Tb, shifts, data_format)
+        fnames = [str(p) for p in fnames]
 
     if slurm_batch > len(fnames):
         slurm_batch = len(fnames)
@@ -156,6 +166,14 @@ def slurm_infer_wrapper(
         node_model_repo_dir = model_repo_dir or (
             export_job_dir / f"{ifo_str}/{prefix}/{project}"
         )
+
+        # Write data config
+        if osdf_segments:
+            data_job_dir = job_dir / "data"
+            data_job_dir.mkdir(parents=True, exist_ok=True)
+            np.save(
+                job_dir / "data/segments.npy", node_segments[node]
+            )
 
         export_config = write_export_config(
             export_config_file=export_config_file,
@@ -211,6 +229,7 @@ def slurm_infer_wrapper(
             job_dir=job_dir,
             export_config=export_config,
             infer_config=infer_config,
+            fetch_data=osdf_segments,
         )
         logging.info(f" ")
         logging.info(f"Submitting {slurm_file}")

@@ -101,8 +101,11 @@ def gwak_background(
     )()
     save_dir.mkdir(parents=True, exist_ok=True)
 
-    if host == "datafind.igwn.org":
-        authentications.check_scitoken()
+    if host == "datafind.igwn.org" and not authentications.check_scitoken():
+        raise RuntimeError(
+            "SciToken unavailable; cannot fetch data from datafind.igwn.org. "
+            "See the htgettoken command logged above."
+        )
 
     segs = select_segments(load_segments(segments), seg_index)
     # Read data from local or osdf

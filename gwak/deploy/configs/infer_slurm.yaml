@@ -1,10 +1,10 @@
-slurm_batch: 5
+slurm_batch: 64
 # Slurm arguments
 slurm_kwargs:
   job-name: null
   output: null
   error: null
-  partition: iaifi_gpu,gpu_requeue # Sever dependent
+  partition: gpu_requeue,iaifi_gpu # Sever dependent
   nodes: 1
   tmp: 10G
   gpu_card: null
@@ -16,12 +16,14 @@ slurm_kwargs:
   time: 0-03:00:00
 
   cmd: 
-    # - module load apptainer # Sever dependent
+    # - snakemake -c1 fetch_data # Sever dependent
+    - export GWAK_DATA_DIR=/scratch/Data/GWAK_data
+    - mkdir -p "$GWAK_DATA_DIR"
   deploy_cmd:
     export: 
-      - uv run python deploy/cli.py export
+      - python gwak/deploy/deploy/cli.py export
     infer:
-      - uv run python deploy/cli.py infer
+      - python gwak/deploy/deploy/cli.py infer
 run_name: null
 ifos: ["H1", "L1"] # export overwrite
 psd_length: 64 # export overwrite

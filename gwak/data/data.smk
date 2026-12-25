@@ -6,6 +6,7 @@ ifo_configs = [
 ]
 segment_types = [
     "o4.strain",
+    "o4.strain.test",
 
     "o4a.cat1-full_strain",
     "o4b.cat1-full_strain",
@@ -47,7 +48,7 @@ rule get_segment_list:
         arg = GWAK_ROOT / "gwak/data/data/cli.py",
         config = GWAK_ROOT / 'gwak/data/configs/{segment_type}-{ifos}.yaml',
     output:
-        segments = OUTPUT_DIR / 'data/segments.{segment_type}-{ifos}.npy'
+        segments = OUTPUT_DIR / "data/segments.{segment_type}-{ifos}.npy"
     log:
         LOG_DIR / 'data/segments.{segment_type}-{ifos}.log'
     params:

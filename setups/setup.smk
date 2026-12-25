@@ -169,8 +169,15 @@ rule get_token:
         echo " "
         echo "    Check if any window pops up automatically."
         echo " "
-        htgettoken -a vault.ligo.org -i igwn
+        # Keep tokens on shared storage (not node-local /tmp) so Slurm nodes can
+        # renew from the vault token; must match machinery/authentications.py.
+        TOKEN_DIR="${{GWAK_TOKEN_DIR:-$HOME/.config/htgettoken}}"
+        mkdir -p "$TOKEN_DIR" && chmod 700 "$TOKEN_DIR"
+        htgettoken -a vault.ligo.org -i igwn \
+            --vaulttokenfile="$TOKEN_DIR/vt_u$(id -u)" \
+            --outfile="$TOKEN_DIR/bt_u$(id -u)"
         echo " "
+        echo "    Tokens stored in $TOKEN_DIR"
         echo " "
         """
 

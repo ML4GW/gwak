@@ -30,6 +30,7 @@ skip_keys = [
     "fm_config",
     "run_name",
     # "model",
+    "osdf_segments", # This should be part of the versioning instead
     "ana_data",
     "threshold_setting",
     "foreground",

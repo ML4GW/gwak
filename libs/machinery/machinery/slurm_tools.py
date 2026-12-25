@@ -145,24 +145,38 @@ def write_slurm_config(
     job_dir,
     export_config,
     infer_config,
+    fetch_data: None
 ):
 
     deploy_dir = gwak_dir(suffix="gwak/deploy")()
-    # pyproject_toml = deploy_dir / "pyproject.toml"
+    pyproject_toml = deploy_dir / "pyproject.toml"
+    data_toml = gwak_dir(suffix="gwak/data")(append_path="pyproject.toml")
     env_setting = gwak_dir()(append_path=".gwak/env.sh")
-    file_path = Path(__file__).resolve()
     filename = job_dir / "submit.slurm" 
     deploy_app_path = deploy_dir
-
+    # Extra commands
+    if fetch_data is not None:
+        # ToDo: let the data reading config trace data version
+        data_cmd = (
+            f"uv run --project {data_toml} "
+            "python gwak/data/data/cli.py "
+            "--config /n/home10/andy802/anti-gravity/gwak/gwak/data/configs/o4b.cat1-full_strain-HL.yaml "
+            "get_strain "
+            f"--segments {job_dir}/data/segments.npy "
+            f"--logger {job_dir}/data_loadding.log"
+        )
+    else:
+        data_cmd = " "
     # Deploy commands
     export_cmd = (
+        f"uv run --project {pyproject_toml} "
         f"{kwargs['deploy_cmd']['export'][0]} "
         f"--config {export_config} " # Modify this to follow run dir
-        # f"--project {project} "
         # f"--output_dir {job_dir}/export"
     )
 
     infer_cmd = (
+        f"uv run --project {pyproject_toml} "
         f"{kwargs['deploy_cmd']['infer'][0]} "
         f"--config {infer_config}"
     )
@@ -187,12 +201,13 @@ def write_slurm_config(
         config_content.append(f"#SBATCH --{item}={key}")
 
     config_content.append("")
-    config_content.append(f"cd {deploy_app_path}")
     config_content.append(f"source {env_setting}")
+    config_content.append(f"cd $GWAK_ROOT")
     cmds = kwargs.get("cmd") or []
     for cmd in cmds:
         config_content.append(cmd)
     config_content.append(export_cmd)
+    config_content.append(data_cmd)
     config_content.append(infer_cmd)
     config_content.append("")
 
@@ -208,7 +223,7 @@ def write_infer_core_config(
 ):
     """ keep_fname_dir -- Write full strain paths instead of basenames. """
 
-    yaml_file = Path(infer_core_kwargs["job_dir"]) / "config.yaml"
+    yaml_file = Path(infer_core_kwargs["job_dir"]) / "infer.yaml"
 
     with open(yaml_file, "w") as f:
         for key, value in infer_core_kwargs.items():

@@ -16,7 +16,8 @@ include: GWAK_ROOT / "gwak/postselection/postselection.smk"
 
 # Working config
 ana_ver_list = [
-    "gwak_pseudo",
+    # "gwak_pseudo",
+    "O4b_gwak",
     # "O4b_gwak_cat1-chunked"
 ]
 ifos_list = ["HL"]
@@ -34,10 +35,12 @@ fm_config_list = [
     "Mahalanobis",            # Mahalanobis distance from the background (gwak/train/train/mahalanobis.py)
 ]
 noise_run_list = [
-    "one_month"
+    # "one_month"
+    # "background"
+    "test_run"
 ]
 foreground_run_list = [
-    "bbc-short-0", "bbc-short-1"
+    # "bbc-short-0", "bbc-short-1"
 ]
 run_name_list = noise_run_list + foreground_run_list
 
