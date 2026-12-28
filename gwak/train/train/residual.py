@@ -9,9 +9,16 @@ Two stages, each a normal ``cli.py fit`` run:
                  NT-Xent between the two views of an event + lam_sigreg * SIGReg(r). With the class means removed, the
                  child has to organise what is left: the variation inside a class.
 
-The child is meant to be trained on SNR-stratified batches: ``data.init_args.snr_prior`` =
-``trainer.prior.StratifiedPowerLaw``. The centroids are measured with the stratification switched off, i.e. on the SNR
-distribution the parent was trained on.
+The child is meant to be trained with an SNR-aware prior, ``data.init_args.snr_prior``:
+
+  trainer.prior.StratifiedPowerLaw   every SNR bin with the same probability            (configs/StratRes_TF_gwak.yaml)
+  trainer.prior.CurriculumPowerLaw   loud injections first: the lowest SNR drawn falls from ``start`` to ``minimum``
+                                     over the first ``ramp`` of training                 (configs/CurRes_TF_study.yaml)
+
+The centroids are measured with the prior's shaping switched off, i.e. on the SNR distribution the parent was trained
+on. The curriculum is also switched off during validation, so val/loss is measured on the same SNR distribution in every
+epoch. With a curriculum the training loss rises while the floor falls, so the model to export is the last checkpoint,
+not the best one: ``export: last``.
 
 ``self.model`` is what ``train.callback.ModelCheckpoint`` scripts and saves as model_JIT.pt, and what
 ``precompute_embeddings.py`` / ``combine_models.py`` load: the encoder for the parent, and for the child with
@@ -65,12 +72,15 @@ class ResidualSupCon(pl.LightningModule):
         lr: float = 1e-3,
         weight_decay: float = 1e-4,
         pct_start: float = 0.05,
-        encoder_kwargs: Optional[dict] = None,
+        encoder_kwargs: Optional[dict] = None,  # passed to TFEncoder (width, n_freq, n_time, ...)
+        export: str = "best",                   # checkpoint scripted to model_JIT.pt: "best" val/loss or "last"
     ):
         init_args = {k: v for k, v in locals().items() if k not in ("self", "__class__")}
         super().__init__()
         if stage not in STAGES:
             raise ValueError(f"stage must be one of {STAGES}, got {stage}")
+        if export not in ("best", "last"):
+            raise ValueError(f"export must be 'best' or 'last', got {export}")
         # The arguments themselves: under LightningCLI some Lightning versions make a bare save_hyperparameters() store
         # class_path / init_args, and load_from_checkpoint(**hparams) in train.callback.ModelCheckpoint then rebuilds
         # the module with default arguments.
@@ -86,6 +96,7 @@ class ResidualSupCon(pl.LightningModule):
         self.lr = lr
         self.weight_decay = weight_decay
         self.pct_start = pct_start
+        self.export = export
         temperature = DEFAULT_TEMPERATURE[stage] if temperature is None else temperature
 
         self.loss_function = SupervisedSimCLRLoss(
@@ -97,6 +108,7 @@ class ResidualSupCon(pl.LightningModule):
         encoder = TFEncoder(
             num_ifos=num_ifos,
             emb_dim=d_output,
+            **(encoder_kwargs or {}),
         )
 
         self.model = encoder
@@ -141,11 +153,25 @@ class ResidualSupCon(pl.LightningModule):
         self.mu.index_add_(0, labels, z)
         self.mu_n.index_add_(0, labels, torch.ones_like(labels, dtype=self.mu_n.dtype))
 
+    # ---------------------------------------------------------------- SNR prior of the dataloader
+    @property
+    def _snr_prior(self):
+        return getattr(getattr(self.trainer, "datamodule", None), "snr_prior", None)
+
     def _stratify_snr(self, on: bool):
-        """switch the SNR stratification of the dataloader's prior, if it has one (trainer.prior.StratifiedPowerLaw)"""
-        prior = getattr(getattr(self.trainer, "datamodule", None), "snr_prior", None)
-        if hasattr(prior, "stratified"):
-            prior.stratified = on
+        """switch the SNR shaping of the dataloader's prior, if it has one: the stratification of
+        trainer.prior.StratifiedPowerLaw, the curriculum of trainer.prior.CurriculumPowerLaw"""
+        prior = self._snr_prior
+        for flag in ("stratified", "curriculum"):
+            if hasattr(prior, flag):
+                setattr(prior, flag, on)
+
+    def _advance_curriculum(self):
+        """tell a curriculum prior how far the training is: 0 at the first optimiser step, 1 at the last"""
+        prior = self._snr_prior
+        if hasattr(prior, "progress"):
+            total = max(1, int(self.trainer.estimated_stepping_batches))
+            prior.progress = min(1.0, self.trainer.global_step / total)
 
     def _loss(self, x, labels, log_prefix):
         n = len(x)
@@ -184,6 +210,23 @@ class ResidualSupCon(pl.LightningModule):
             return None                          # no optimisation while the centroids are measured
         return self._loss(x, labels, "train")
 
+    def on_train_batch_start(self, batch, batch_idx):
+        # Lightning has already moved this batch to the device, and the dataloader injects there
+        # (on_after_batch_transfer), so the floor set here applies from the next batch on: one step late, out of
+        # thousands.
+        self._advance_curriculum()
+
+    def on_validation_start(self):
+        # validate on the plain power law: a curriculum would make val/loss depend on the epoch
+        prior = self._snr_prior
+        self._curriculum_was = getattr(prior, "curriculum", None)
+        if self._curriculum_was is not None:
+            prior.curriculum = False
+
+    def on_validation_end(self):
+        if getattr(self, "_curriculum_was", None) is not None:
+            self._snr_prior.curriculum = self._curriculum_was
+
     @torch.no_grad()
     def validation_step(self, batch, batch_idx):
         return self._loss(batch[0], batch[1].long(), "val")
@@ -210,5 +253,6 @@ class ResidualSupCon(pl.LightningModule):
         return [ModelCheckpoint(
             monitor="val/loss",
             save_last=True,
-            auto_insert_metric_name=False
+            auto_insert_metric_name=False,
+            export_last=self.export == "last",
         )]

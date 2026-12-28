@@ -168,6 +168,97 @@ class StratifiedPowerLaw(torchdist.Distribution):
         return torch.where(inside, logp, torch.full_like(logp, -math.inf)).float()
 
 
+class CurriculumPowerLaw(torchdist.Distribution):
+    """SNR prior for an SNR curriculum: loud injections first, the full range later.
+
+    A power law p(x) ~ x^index on [floor, maximum]. The floor starts at
+    ``start`` and falls log-linearly to ``minimum`` over the first ``ramp``
+    of training; after that it is the plain power law on [minimum, maximum]:
+
+        t     = min(1, progress / ramp)
+        floor = exp(log(start) + t * (log(minimum) - log(start)))
+
+    ``progress`` (0 = first optimiser step, 1 = last) is not known here: the
+    model sets it every step (``cl_models.ResidualSupCon`` does). This is the
+    ``curr`` batch mode of the reference training, where it gave the leading
+    search space (rescurAC).
+
+    ``curriculum`` can be switched off at run time to draw from the plain
+    power law on [minimum, maximum]. ``ResidualSupCon`` does so while it
+    measures the class centroids and during validation, so that val/loss is
+    measured on the same SNR distribution in every epoch.
+    """
+    arg_constraints = {}
+    has_rsample = True
+
+    def __init__(
+        self,
+        minimum: float,
+        maximum: float,
+        index: float,
+        start: float = 20.0,
+        ramp: float = 0.6,
+        curriculum: bool = True,
+        validate_args=None,
+    ):
+        if not 0 < minimum <= start < maximum:
+            raise ValueError(
+                "need 0 < minimum <= start < maximum, "
+                f"got {minimum}, {start}, {maximum}"
+            )
+        if not 0 < ramp <= 1:
+            raise ValueError(f"ramp must be in (0, 1], got {ramp}")
+        self.minimum = float(minimum)
+        self.maximum = float(maximum)
+        self.index = float(index)
+        self.start = float(start)
+        self.ramp = float(ramp)
+        self.curriculum = curriculum
+        self.progress = 0.0
+        super().__init__(torch.Size(), validate_args=False)
+
+    @property
+    def floor(self) -> float:
+        """the lowest SNR drawn at the current ``progress``"""
+        if not self.curriculum:
+            return self.minimum
+        t = min(1.0, max(0.0, float(self.progress)) / self.ramp)
+        return math.exp(
+            math.log(self.start)
+            + t * (math.log(self.minimum) - math.log(self.start))
+        )
+
+    def _antiderivative(self, x):
+        # F(x) with dF/dx = x^index
+        k = self.index + 1
+        return torch.log(x) if k == 0 else x**k / k
+
+    def _inverse_antiderivative(self, y):
+        k = self.index + 1
+        return torch.exp(y) if k == 0 else (k * y) ** (1 / k)
+
+    def rsample(self, sample_shape=torch.Size()):
+        low = torch.tensor(self.floor, dtype=torch.float64)
+        high = torch.tensor(self.maximum, dtype=torch.float64)
+        f_low, f_high = self._antiderivative(low), self._antiderivative(high)
+        u = torch.rand(torch.Size(sample_shape), dtype=torch.float64)
+        x = self._inverse_antiderivative(f_low + u * (f_high - f_low))
+        return torch.minimum(torch.maximum(x, low), high).float()
+
+    def sample(self, sample_shape=torch.Size()):
+        with torch.no_grad():
+            return self.rsample(sample_shape)
+
+    def log_prob(self, value):
+        x = torch.as_tensor(value, dtype=torch.float64)
+        low = torch.tensor(self.floor, dtype=torch.float64)
+        high = torch.tensor(self.maximum, dtype=torch.float64)
+        inside = (x >= low) & (x <= high)
+        norm = self._antiderivative(high) - self._antiderivative(low)
+        logp = self.index * torch.log(x.clamp(low, high)) - torch.log(norm)
+        return torch.where(inside, logp, torch.full_like(logp, -math.inf)).float()
+
+
 class SineGaussianHighFrequency(BasePrior):
 
     def __init__(self):

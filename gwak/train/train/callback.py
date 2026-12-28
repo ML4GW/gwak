@@ -3,12 +3,29 @@ import torch
 import os
 
 class ModelCheckpoint(pl.callbacks.ModelCheckpoint):
+    """Saves checkpoints and, at the end of training, scripts one of them to model_JIT.pt.
+
+    export_last = False (default): the checkpoint with the best monitored value, as before.
+    export_last = True:            the last checkpoint (needs save_last=True). Use it when the monitored loss is
+                                   not comparable between epochs, or when the training schedule is meant to be
+                                   run to the end (the SNR curriculum of train/residual.py).
+    """
+
+    def __init__(self, *args, export_last: bool = False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.export_last = export_last
 
     def on_train_end(self, trainer, pl_module):
         torch.cuda.empty_cache()
 
+        path = self.best_model_path
+        if self.export_last:
+            if not self.last_model_path:
+                raise RuntimeError("export_last needs save_last=True")
+            path = self.last_model_path
+
         module = pl_module.__class__.load_from_checkpoint(
-            self.best_model_path,
+            path,
             **pl_module.hparams
         )
 

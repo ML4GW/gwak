@@ -15,6 +15,7 @@ cl_configs = [
 # Rule train_cl_child trains the child from the parent's model_JIT.pt.
 cl_parents = {
     "StratRes_TF_gwak": "SupCon_TF_gwak",
+    "CurRes_TF_study": "SupCon_TF_study",     # SNR-curriculum child, all signal classes (README_curriculum.md)
 }
 feature_modes = [
     "real",
