@@ -27,12 +27,14 @@ data_ver_list = [
 ]
 cl_config_list = [
     "StratRes_TF_gwak",       # SNR-stratified residual child (gwak/train/README_stratres.md); use with fm "Mahalanobis"
+    # "CurRes_TF_study",      # SNR-curriculum child, all signal classes (gwak/train/README_curriculum.md); use with fm "TwoDistance"
 ]
 coh_mode_list = [
     "selected-9",
 ]
 fm_config_list = [
     "Mahalanobis",            # Mahalanobis distance from the background (gwak/train/train/mahalanobis.py)
+    # "TwoDistance",          # background + glitch distance with glitch rejection (gwak/train/README_two_distance.md)
 ]
 noise_run_list = [
     # "one_month"

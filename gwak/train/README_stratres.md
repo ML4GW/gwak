@@ -69,5 +69,5 @@ The recipe was developed on a fixed, pre-generated dataset. Training here differ
 
 ## Not in this change
 
-- **Glitch veto.** The recommended search applies a glitch veto (a second model and a second score) before the Mahalanobis threshold. It needs changes to `combine_models.py`, the deploy handlers and `access.trigger_io`, and will follow separately.
+- **Glitch rejection.** The Mahalanobis distance alone is dominated by glitches in the background tail. `README_two_distance.md` adds a score with glitch rejection that fits the same `metric_model` slot (`fm_config` `TwoDistance`).
 - **Deploy.** `deploy/condor_handler.py` and `deploy/slurm_handeler.py` set the embedding width to 6 in `dim_split`. The combined model here returns 128 embedding columns and the score, so those need the width from the training config before this model can be exported and served.

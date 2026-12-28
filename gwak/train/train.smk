@@ -10,6 +10,8 @@ cl_configs = [
     "ResNet_6d.test",
     "SupCon_TF_gwak",
     "StratRes_TF_gwak",
+    "SupCon_TF_study",
+    "CurRes_TF_study",
 ]
 # Two-stage embedders: child config -> parent config.
 # Rule train_cl_child trains the child from the parent's model_JIT.pt.
@@ -45,6 +47,7 @@ fm_configs = [
     "NF_from_file.test",
     'FM_multiSignalAndBkg',
     "Mahalanobis",
+    "TwoDistance",
 ]
 
 wildcard_constraints:
@@ -58,6 +61,8 @@ ruleorder: train_cl_child > train_cl
 ruleorder: production_train_cl_child > production_train_cl
 ruleorder: train_mahalanobis > train_fm
 ruleorder: production_train_mahalanobis > production_train_fm
+ruleorder: train_two_distance > train_fm
+ruleorder: production_train_two_distance > production_train_fm
 
 rule train_cl:
     input:
@@ -269,6 +274,84 @@ rule production_precompute_embeddings:
             --signal-type noise \
             --nevents 100000"
 
+# The same noise embeddings with loud Glitch kernels amplitude-shrunk before
+# they are embedded (two_distance.shrink_glitches): the reference of rule
+# train_two_distance. See README_two_distance.md.
+rule precompute_embeddings_shrunk:
+    input:
+        arg = GWAK_ROOT / "gwak/train/train/precompute_embeddings.py",
+        config = GWAK_ROOT / "gwak/train/configs/{cl_config}.yaml",
+        embedding_model = expand(
+            rules.train_cl.output.model,
+            ifo_mode="{ifo_mode}",
+            data_ver="{data_ver}",
+            cl_config="{cl_config}",
+        ),
+    output:
+        precom_data_dir = directory(
+            OUTPUT_DIR / "data/{ifo_mode}/{data_ver}/{cl_config}/noise_shrunk"
+        )
+    params:
+        gwak_env = GWAK_ROOT / ".gwak/env.sh",
+        pyproject = GWAK_ROOT / "gwak/train/pyproject.toml",
+        omicron = lambda wildcards: (
+            DATA_DIR / wildcards.ifo_mode / "omicron" / "O4_MDC_background_snr-g10"
+        ),
+        data_tag = lambda wildcards: data_ver_to_path[wildcards.data_ver],
+    shell:
+        "source {params.gwak_env}; uv run \
+            --project {params.pyproject} python {input.arg} \
+            --config {input.config} \
+            --ifos {wildcards.ifo_mode} \
+            --data_tag {params.data_tag} \
+            --embedding-model {input.embedding_model} \
+            --glitch-root {params.omicron} \
+            --embeddings {output.precom_data_dir}/embeddings.npy \
+            --correlations {output.precom_data_dir}/correlations.npy \
+            --labels {output.precom_data_dir}/labels.npy \
+            --means {output.precom_data_dir}/means.npy \
+            --stds {output.precom_data_dir}/stds.npy \
+            --signal-type noise \
+            --glitch-shrink 4.5 \
+            --nevents 1209600"
+
+rule production_precompute_embeddings_shrunk:
+    input:
+        arg = GWAK_ROOT / "gwak/train/train/precompute_embeddings.py",
+        config = GWAK_ROOT / "gwak/train/configs/{cl_config}.yaml",
+        embedding_model = expand(
+            rules.production_train_cl.output.model,
+            ifo_mode="{ifo_mode}",
+            data_ver="{data_ver}",
+            cl_config="{cl_config}",
+        ),
+    output:
+        precom_data_dir = directory(
+            CONTAINER_OUTPUT_DIR / "data/{ifo_mode}/{data_ver}/{cl_config}_{coh_mode}/noise_shrunk"
+        )
+    params:
+        omicron = lambda wildcards: (
+            DATA_DIR / wildcards.ifo_mode / "omicron" / "O4_MDC_background_snr-g10"
+        ),
+        data_tag = lambda wildcards: data_ver_to_path[wildcards.data_ver],
+    shell:
+        "/opt/env/bin/python {input.arg} \
+            --data_tag {params.data_tag} \
+            --ifos {wildcards.ifo_mode} \
+            --config {input.config} \
+            --embedding-model {input.embedding_model} \
+            --feature_mode {wildcards.coh_mode} \
+            --glitch-root {params.omicron} \
+            --means {output.precom_data_dir}/means.npy \
+            --stds {output.precom_data_dir}/stds.npy \
+            --embeddings {output.precom_data_dir}/embeddings.npy \
+            --labels {output.precom_data_dir}/labels.npy \
+            --correlations {output.precom_data_dir}/correlations.npy \
+            --latent {output.precom_data_dir}/latent.npy \
+            --signal-type noise \
+            --glitch-shrink 4.5 \
+            --nevents 100000"
+
 rule train_fm:
     input:
         arg = GWAK_ROOT / "gwak/train/train/cli_fm.py",
@@ -354,6 +437,58 @@ rule production_train_mahalanobis:
         arg = GWAK_ROOT / "gwak/train/train/mahalanobis.py",
         config = GWAK_ROOT / "gwak/train/configs/{fm_config}.yaml",
         precom_data_dir = rules.production_precompute_embeddings.output.precom_data_dir
+    output:
+        model = Path(
+            CONTAINER_OUTPUT_DIR / "models"
+            / "{ifo_mode}/{data_ver}/{cl_config}_{coh_mode}_{fm_config}"
+            / "model_JIT.pt"
+        ),
+    shell:
+        "/opt/env/bin/python {input.arg} \
+            --reference-dir {input.precom_data_dir} \
+            --config {input.config} \
+            --outfile {output.model}"
+
+# Two-distance score in place of the flow (train/two_distance.py, README_two_distance.md):
+# Mahalanobis distance from the background (with a glitch classifier) and from
+# the glitches, combined into one score. Fitted from the precomputed noise
+# embeddings; the signal embeddings are "not a glitch" examples for the
+# classifier. Same output path as train_fm, so combine_models is unchanged.
+rule train_two_distance:
+    wildcard_constraints:
+        fm_config = "TwoDistance"
+    input:
+        arg = GWAK_ROOT / "gwak/train/train/two_distance.py",
+        config = GWAK_ROOT / "gwak/train/configs/{fm_config}.yaml",
+        precom_data_dir = rules.precompute_embeddings_shrunk.output.precom_data_dir,
+        # output of rule make_signal_embeddings (defined further down)
+        signal_data_dir = OUTPUT_DIR / "data/{ifo_mode}/{data_ver}/{cl_config}/all",
+    output:
+        model = Path(
+            OUTPUT_DIR / "models"
+            / "{ifo_mode}/{data_ver}/{cl_config}_{coh_mode}_{fm_config}"
+            / "model_JIT.pt"
+        ),
+    params:
+        gwak_env = GWAK_ROOT / ".gwak/env.sh",
+        pyproject = GWAK_ROOT / "gwak/train/pyproject.toml",
+    shell:
+        'source {params.gwak_env}; uv run \
+            --project {params.pyproject} python {input.arg} \
+            --reference-dir {input.precom_data_dir} \
+            --signal-dir {input.signal_data_dir} \
+            --config {input.config} \
+            --outfile {output.model}'
+
+# The container path has no signal-embedding rule, so the glitch classifier is
+# trained against background only there (see README_two_distance.md).
+rule production_train_two_distance:
+    wildcard_constraints:
+        fm_config = "TwoDistance"
+    input:
+        arg = GWAK_ROOT / "gwak/train/train/two_distance.py",
+        config = GWAK_ROOT / "gwak/train/configs/{fm_config}.yaml",
+        precom_data_dir = rules.production_precompute_embeddings_shrunk.output.precom_data_dir
     output:
         model = Path(
             CONTAINER_OUTPUT_DIR / "models"

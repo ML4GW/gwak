@@ -116,6 +116,11 @@ if __name__=='__main__':
     parser.add_argument('--stds', type=str, default=None)
     parser.add_argument('--nevents', type=int, default=10000)
     parser.add_argument('--signal-type', default=None, help='Use signal_classes, priors, waveforms from config if set')
+    parser.add_argument('--glitch-shrink', type=float, default=None,
+                        help='Shrink Glitch kernels that peak above this many sigma before embedding them '
+                             '(two_distance.shrink_glitches); on-the-fly branch only')
+    parser.add_argument('--glitch-shrink-labels', type=int, nargs=2, default=[1, 2], metavar=('GLITCH', 'BACKGROUND'),
+                        help='labels of Glitch and Background kernels in this run (--signal-type noise: 1 2)')
     parser.add_argument('--dataset-path', type=str, default=None,
                         help='Path to a saved dataset (.npz or .h5) with shape (N,2,T). If provided, embeddings are computed on it instead of generating on the fly.')
     
@@ -274,6 +279,7 @@ if __name__=='__main__':
             )
 
             n_iter = args.nevents // batch_size
+            n_shrunk = 0
             train_loader = loader.train_dataloader()
             train_iter = iter(train_loader)
 
@@ -294,6 +300,16 @@ if __name__=='__main__':
                 torch.cuda.empty_cache()
                 if processed.shape[0] == 0:
                     continue
+                if args.glitch_shrink is not None:
+                    from two_distance import shrink_glitches
+                    flat = labels.reshape(-1)
+                    if flat.numel() != processed.shape[0]:
+                        raise ValueError(f"--glitch-shrink: one label per kernel expected, got {tuple(labels.shape)}")
+                    is_glitch = flat == args.glitch_shrink_labels[0]
+                    quiet = processed[flat == args.glitch_shrink_labels[1]]
+                    if bool(is_glitch.any()) and len(quiet):
+                        processed = shrink_glitches(processed, is_glitch, quiet, t_min=args.glitch_shrink)
+                        n_shrunk += int(is_glitch.sum())
                 embeddings = embed_model(processed).numpy(force=True)
                 correlations = feature_extractor(
                     processed,
@@ -307,6 +323,14 @@ if __name__=='__main__':
                 del processed, embeddings
                 torch.cuda.empty_cache()
 
+
+    if args.glitch_shrink is not None:
+        if args.dataset_path is not None:
+            raise ValueError("--glitch-shrink is only implemented for on-the-fly generation")
+        if n_shrunk == 0:
+            raise ValueError(f"--glitch-shrink: no batch had both labels {args.glitch_shrink_labels} "
+                             "(Glitch, Background); check --glitch-shrink-labels")
+        print(f"glitch shrink: {n_shrunk} Glitch kernels passed through shrink_glitches")
 
     # ---------- save outputs ----------
     all_labels = (

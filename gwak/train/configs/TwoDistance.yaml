@@ -1,0 +1,29 @@
+# Two-distance score (train/two_distance.py, README_two_distance.md), in place of the flow:
+#   A  Mahalanobis distance from the background, with kernels a glitch classifier flags removed
+#   G  Mahalanobis distance from the glitches
+#   score = - max(-log p_A, -log p_G), p = background tail probability of each distance (lower = more anomalous).
+# Fitted by rule train_two_distance (not cli_fm.py) from the precompute_embeddings output.
+model:
+  class_path: two_distance.TwoDistance
+  init_args:
+    feats_mode: embedding    # combine_models.py: the metric model takes the embedding ...
+    apply_context: false     # ... and no correlation features
+    ridge: 1.0e-6            # covariance + ridge * trace / dim * identity (both Gaussians)
+    clip: 30.0               # standardised columns are clipped to +-clip
+    background_labels: [2]   # precompute --signal-type noise labels: 1 = Glitch, 2 = Background
+    glitch_labels: [1]
+    max_reference: null      # null = every selected event (per class)
+    # glitch classifier of arm A: an MLP on the embedding, glitch against background and injections
+    veto: head               # head | none
+    veto_fraction: 0.01      # fraction of the background reference the classifier removes
+    signal_labels: null      # labels of --signal-dir used as "not a glitch"; null = all but the next line
+    signal_dir_noise_labels: [9, 10]   # TO CONFIRM: labels of Background and Glitch in precompute --signal-type all
+    max_signal: null
+    hidden: 256
+    steps: 3000
+    batch_size: 1024
+    lr: 1.0e-3
+    # background tail probability of each distance
+    n_grid: 2048             # points of the empirical -log p curve kept in the model
+    tail_n: 1000             # loudest reference kernels the extrapolation slope is fitted to
+    seed: 0

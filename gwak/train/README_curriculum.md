@@ -21,6 +21,8 @@ snakemake -c1 $GWAK_OUTPUT_DIR/models/HL/<data_ver>/CurRes_TF_study_<coh_mode>_M
 
 `cl_parents` in `train.smk` maps `CurRes_TF_study` to its parent `SupCon_TF_study`.
 
+The Mahalanobis distance alone is dominated by glitches in the background tail. The recommended score on this embedding is the two-distance score of `README_two_distance.md`: replace `Mahalanobis` by `TwoDistance` in the path above.
+
 ## Options
 
 | Option | Where | Meaning |
