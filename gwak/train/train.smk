@@ -48,6 +48,7 @@ fm_configs = [
     'FM_multiSignalAndBkg',
     "Mahalanobis",
     "TwoDistance",
+    "TwoDistanceStrain",
 ]
 
 wildcard_constraints:
@@ -63,6 +64,8 @@ ruleorder: train_mahalanobis > train_fm
 ruleorder: production_train_mahalanobis > production_train_fm
 ruleorder: train_two_distance > train_fm
 ruleorder: production_train_two_distance > production_train_fm
+ruleorder: train_two_distance_strain > train_fm
+ruleorder: combine_models_strain > combine_models
 
 rule train_cl:
     input:
@@ -500,6 +503,172 @@ rule production_train_two_distance:
             --reference-dir {input.precom_data_dir} \
             --config {input.config} \
             --outfile {output.model}"
+
+# ---------------------------------------------------------------------------
+# Strain-level glitch classifier for arm A (train/glitch_classifier.py,
+# fm_config TwoDistanceStrain). A copy of the trained embedder is fine-tuned
+# as glitch-versus-rest classifier on saved kernels; the embedder is then
+# rewritten to return [embedding ; glitch logit], and the two-distance score
+# reads the logit from the last column. Not run in the container path.
+rule make_classifier_kernels:
+    input:
+        arg = GWAK_ROOT / "gwak/train/train/precompute_embeddings.py",
+        config = GWAK_ROOT / "gwak/train/configs/{cl_config}.yaml",
+        embedding_model = expand(
+            rules.train_cl.output.model,
+            ifo_mode="{ifo_mode}",
+            data_ver="{data_ver}",
+            cl_config="{cl_config}",
+        )
+    output:
+        kernel_dir = directory(
+            OUTPUT_DIR / "data/{ifo_mode}/{data_ver}/{cl_config}/all_kernels"
+        )
+    params:
+        gwak_env = GWAK_ROOT / ".gwak/env.sh",
+        pyproject = GWAK_ROOT / "gwak/train/pyproject.toml",
+        omicron = lambda wildcards: (
+            DATA_DIR / wildcards.ifo_mode / "omicron" / "O4_MDC_background_snr-g10"
+        ),
+        data_tag = lambda wildcards: data_ver_to_path[wildcards.data_ver],
+    shell:
+        "source {params.gwak_env}; uv run \
+            --project {params.pyproject} python {input.arg} \
+            --config {input.config} \
+            --ifos {wildcards.ifo_mode} \
+            --data_tag {params.data_tag} \
+            --embedding-model {input.embedding_model} \
+            --glitch-root {params.omicron} \
+            --embeddings {output.kernel_dir}/embeddings.npy \
+            --correlations {output.kernel_dir}/correlations.npy \
+            --labels {output.kernel_dir}/labels.npy \
+            --kernels {output.kernel_dir}/kernels.npy \
+            --signal-type all \
+            --nevents 300000"
+
+rule train_glitch_classifier:
+    input:
+        arg = GWAK_ROOT / "gwak/train/train/glitch_classifier.py",
+        kernel_dir = rules.make_classifier_kernels.output.kernel_dir,
+        embedding_model = rules.train_cl.output.model,
+    output:
+        model = Path(
+            OUTPUT_DIR
+            / "models/{ifo_mode}/{data_ver}/{cl_config}/glitch_classifier/model_JIT.pt"
+        ),
+    params:
+        gwak_env = GWAK_ROOT / ".gwak/env.sh",
+        pyproject = GWAK_ROOT / "gwak/train/pyproject.toml",
+    shell:
+        "source {params.gwak_env}; uv run \
+            --project {params.pyproject} python {input.arg} train \
+            --kernel-dir {input.kernel_dir} \
+            --init-embedder {input.embedding_model} \
+            --outfile {output.model}"
+
+rule join_glitch_classifier:
+    input:
+        arg = GWAK_ROOT / "gwak/train/train/glitch_classifier.py",
+        embedding_model = rules.train_cl.output.model,
+        classifier = rules.train_glitch_classifier.output.model,
+    output:
+        model = Path(
+            OUTPUT_DIR
+            / "models/{ifo_mode}/{data_ver}/{cl_config}/with_glitch_logit/model_JIT.pt"
+        ),
+    params:
+        gwak_env = GWAK_ROOT / ".gwak/env.sh",
+        pyproject = GWAK_ROOT / "gwak/train/pyproject.toml",
+    shell:
+        "source {params.gwak_env}; uv run \
+            --project {params.pyproject} python {input.arg} join \
+            {input.embedding_model} {input.classifier} {output.model}"
+
+# precompute_embeddings_shrunk with the joined embedder: [embedding ; logit]
+rule precompute_embeddings_shrunk_logit:
+    input:
+        arg = GWAK_ROOT / "gwak/train/train/precompute_embeddings.py",
+        config = GWAK_ROOT / "gwak/train/configs/{cl_config}.yaml",
+        embedding_model = rules.join_glitch_classifier.output.model,
+    output:
+        precom_data_dir = directory(
+            OUTPUT_DIR / "data/{ifo_mode}/{data_ver}/{cl_config}/noise_shrunk_logit"
+        )
+    params:
+        gwak_env = GWAK_ROOT / ".gwak/env.sh",
+        pyproject = GWAK_ROOT / "gwak/train/pyproject.toml",
+        omicron = lambda wildcards: (
+            DATA_DIR / wildcards.ifo_mode / "omicron" / "O4_MDC_background_snr-g10"
+        ),
+        data_tag = lambda wildcards: data_ver_to_path[wildcards.data_ver],
+    shell:
+        "source {params.gwak_env}; uv run \
+            --project {params.pyproject} python {input.arg} \
+            --config {input.config} \
+            --ifos {wildcards.ifo_mode} \
+            --data_tag {params.data_tag} \
+            --embedding-model {input.embedding_model} \
+            --glitch-root {params.omicron} \
+            --embeddings {output.precom_data_dir}/embeddings.npy \
+            --correlations {output.precom_data_dir}/correlations.npy \
+            --labels {output.precom_data_dir}/labels.npy \
+            --means {output.precom_data_dir}/means.npy \
+            --stds {output.precom_data_dir}/stds.npy \
+            --signal-type noise \
+            --glitch-shrink 4.5 \
+            --nevents 1209600"
+
+rule train_two_distance_strain:
+    wildcard_constraints:
+        fm_config = "TwoDistanceStrain"
+    input:
+        arg = GWAK_ROOT / "gwak/train/train/two_distance.py",
+        config = GWAK_ROOT / "gwak/train/configs/{fm_config}.yaml",
+        precom_data_dir = rules.precompute_embeddings_shrunk_logit.output.precom_data_dir,
+    output:
+        model = Path(
+            OUTPUT_DIR / "models"
+            / "{ifo_mode}/{data_ver}/{cl_config}_{coh_mode}_{fm_config}"
+            / "model_JIT.pt"
+        ),
+    params:
+        gwak_env = GWAK_ROOT / ".gwak/env.sh",
+        pyproject = GWAK_ROOT / "gwak/train/pyproject.toml",
+    shell:
+        'source {params.gwak_env}; uv run \
+            --project {params.pyproject} python {input.arg} \
+            --reference-dir {input.precom_data_dir} \
+            --config {input.config} \
+            --outfile {output.model}'
+
+# combine_models with the joined embedder in the embedder slot
+rule combine_models_strain:
+    wildcard_constraints:
+        fm_config = "TwoDistanceStrain"
+    input:
+        arg = GWAK_ROOT / "gwak/train/train/combine_models.py",
+        embedding_model = rules.join_glitch_classifier.output.model,
+        fm_model = rules.train_two_distance_strain.output.model,
+        embd_config = GWAK_ROOT / 'gwak/train/configs/{cl_config}.yaml',
+        fm_config = GWAK_ROOT / "gwak/train/configs/{fm_config}.yaml",
+    output:
+        model = Path(
+            OUTPUT_DIR / "models"
+            / "{ifo_mode}/{data_ver}/{cl_config}_{coh_mode}_{fm_config}"
+            / "combination/model_JIT.pt"
+        ),
+    params:
+        gwak_env = GWAK_ROOT / ".gwak/env.sh",
+        pyproject = GWAK_ROOT / "gwak/train/pyproject.toml",
+    shell:
+        'source {params.gwak_env}; uv run \
+            --project {params.pyproject} python {input.arg} \
+            {input.embedding_model} \
+            {input.fm_model} \
+            --feature_mode {wildcards.coh_mode} \
+            --embd_config {input.embd_config} \
+            --fm_config {input.fm_config} \
+            --outfile {output.model} '
 
 rule combine_models:
     input:

@@ -1,0 +1,18 @@
+# Two-distance score with the strain-level glitch classifier of the reference study in arm A
+# (train/glitch_classifier.py, README_two_distance.md). As TwoDistance.yaml, except that the classifier is a second
+# network reading the strain: the embedder returns [embedding ; glitch logit] and the logit is the last column.
+model:
+  class_path: two_distance.TwoDistance
+  init_args:
+    feats_mode: embedding    # combine_models.py: the metric model takes the embedder output ...
+    apply_context: false     # ... and no correlation features
+    ridge: 1.0e-6
+    clip: 30.0
+    background_labels: [2]   # precompute --signal-type noise labels: 1 = Glitch, 2 = Background
+    glitch_labels: [1]
+    max_reference: null
+    veto: strain             # last column of the embeddings = logit of glitch_classifier.StrainGlitchClassifier
+    veto_fraction: 0.01      # fraction of the background reference the classifier removes
+    n_grid: 2048
+    tail_n: 1000
+    seed: 0

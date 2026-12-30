@@ -4,8 +4,10 @@
 Two Gaussians are fitted in the embedding space, one to background kernels and one to glitch kernels. A kernel gets
 two anomaly scores ("arms"):
 
-  A  Mahalanobis distance from the BACKGROUND Gaussian. Kernels that a small glitch classifier (an MLP on the same
-     embedding) flags as glitches get no credit from this arm.
+  A  Mahalanobis distance from the BACKGROUND Gaussian. Kernels that a glitch classifier flags as glitches get no
+     credit from this arm. The classifier is either a small MLP on the same embedding (``veto: head``) or the
+     strain-level classifier of glitch_classifier.py (``veto: strain``): then the embedder returns
+     [embedding ; glitch logit] and the logit is read from the last column.
   G  Mahalanobis distance from the GLITCH Gaussian. Nothing is rejected.
 
 Each distance d is turned into the background tail probability p(d) = fraction of background kernels at least that
@@ -120,8 +122,12 @@ class TwoDistance(nn.Module):
         head: GlitchHead,
         veto_cut: float,
         use_veto: bool,
+        logit_column: bool = False,
     ):
         super().__init__()
+        # logit_column: the input is [embedding ; glitch logit] (glitch_classifier.EmbedderWithGlitchLogit); the
+        # Gaussians see the embedding, the last column is the logit of the strain-level glitch classifier
+        self.logit_column = bool(logit_column)
         self.background = background
         self.glitch = glitch
         self.tail_background = tail_background
@@ -132,6 +138,8 @@ class TwoDistance(nn.Module):
 
     @torch.jit.export
     def glitch_logit(self, embedding: torch.Tensor) -> torch.Tensor:
+        if self.logit_column:
+            return embedding[:, -1].float()
         b = self.background
         g = torch.clamp((embedding.double() - b.mean) / b.std, -b.clip, b.clip)
         return self.head(g.float())
@@ -139,8 +147,10 @@ class TwoDistance(nn.Module):
     @torch.jit.export
     def arms(self, embedding: torch.Tensor) -> torch.Tensor:
         """(N, 5): distance from background, distance from glitches, -log p_A (0 if rejected), -log p_G, glitch logit"""
-        da, dg = self.background.distance(embedding), self.glitch.distance(embedding)
         logit = self.glitch_logit(embedding)
+        if self.logit_column:
+            embedding = embedding[:, :-1]
+        da, dg = self.background.distance(embedding), self.glitch.distance(embedding)
         a, g = self.tail_background(da), self.tail_glitch(dg)
         if self.use_veto:
             a = torch.where(logit > self.veto_cut, torch.zeros_like(a), a)
@@ -193,8 +203,15 @@ def fit_two_distance(background, glitch, signals=None, ridge: float = 1e-6, clip
                      steps: int = 3000, batch_size: int = 1024, lr: float = 1e-3, seed: int = 0,
                      device: str = "cpu"):
     """background, glitch, signals: (N, D) embedding arrays. Returns (TwoDistance, info dict)."""
-    if veto not in ("head", "none"):
-        raise ValueError(f"veto must be 'head' or 'none', got {veto!r}")
+    if veto not in ("head", "strain", "none"):
+        raise ValueError(f"veto must be 'head', 'strain' or 'none', got {veto!r}")
+    logit_b = logit_g = None
+    if veto == "strain":                        # last column = logit of the strain-level classifier
+        if background.shape[1] < 2:
+            raise ValueError("veto 'strain' needs [embedding ; glitch logit] rows")
+        logit_b = torch.as_tensor(np.asarray(background[:, -1], dtype=np.float32))
+        logit_g = torch.as_tensor(np.asarray(glitch[:, -1], dtype=np.float32))
+        background, glitch = np.asarray(background[:, :-1]), np.asarray(glitch[:, :-1])
     bkg_model = fit_mahalanobis(background, ridge=ridge, clip=clip)
     gl_model = fit_mahalanobis(glitch, ridge=ridge, clip=clip)
     standardise = lambda e: torch.clamp((e.double() - bkg_model.mean) / bkg_model.std, -clip, clip)   # noqa: E731
@@ -204,6 +221,10 @@ def fit_two_distance(background, glitch, signals=None, ridge: float = 1e-6, clip
         logit_b = _batched(lambda e: head(standardise(e).float()), background)
         veto_cut = float(np.quantile(logit_b.numpy(), 1.0 - veto_fraction))
         kept = (logit_b <= veto_cut).numpy()
+    elif veto == "strain":
+        head = GlitchHead(background.shape[1], hidden).eval()          # unused placeholder
+        veto_cut = float(np.quantile(logit_b.numpy(), 1.0 - veto_fraction))
+        kept = (logit_b <= veto_cut).numpy()
     else:
         head, veto_cut, kept = GlitchHead(background.shape[1], hidden).eval(), float("inf"), None
     da = _batched(bkg_model.distance, background).numpy()
@@ -211,13 +232,16 @@ def fit_two_distance(background, glitch, signals=None, ridge: float = 1e-6, clip
     if kept is not None:
         da = np.where(kept, da, 0.0)            # a rejected kernel never counts in the tail of arm A
     model = TwoDistance(bkg_model, gl_model, fit_tail(da, n_grid, tail_n), fit_tail(dg, n_grid, tail_n), head,
-                        veto_cut, veto == "head").eval()
+                        veto_cut, veto != "none", veto == "strain").eval()
     info: Dict = {"n_background": int(len(background)), "n_glitch": int(len(glitch)),
                   "n_signal": 0 if signals is None else int(len(signals)), "dim": int(background.shape[1]),
                   "ridge": ridge, "clip": clip, "veto": veto, "veto_fraction": veto_fraction,
-                  "veto_cut": veto_cut if veto == "head" else None,
+                  "veto_cut": veto_cut if veto != "none" else None,
                   "tail_slope_background": model.tail_background.slope, "tail_slope_glitch": model.tail_glitch.slope}
-    if kept is not None:
+    if veto == "strain":
+        info["background_rejected"] = float(1.0 - kept.mean())
+        info["glitch_rejected"] = float((logit_g > veto_cut).float().mean())
+    elif kept is not None:
         info["background_rejected"] = float(1.0 - kept.mean())
         info["glitch_rejected"] = float((_batched(lambda e: head(standardise(e).float()), glitch) > veto_cut)
                                         .float().mean())
@@ -230,7 +254,7 @@ def fit_two_distance(background, glitch, signals=None, ridge: float = 1e-6, clip
 def calibrate(model: TwoDistance, background, n_grid: int = 2048, tail_n: int = 1000) -> TwoDistance:
     """the same Gaussians and classifier with the tail probabilities of both arms measured on ``background`` (N, D)"""
     m = TwoDistance(model.background, model.glitch, model.tail_background, model.tail_glitch, model.head,
-                    model.veto_cut, model.use_veto).eval()
+                    model.veto_cut, model.use_veto, model.logit_column).eval()
     arms = _batched(m.arms, background)
     da = arms[:, 0].numpy()
     if m.use_veto:
@@ -246,7 +270,8 @@ def save_parts(model: TwoDistance, path) -> None:
     torch.save({"background": maha(model.background), "glitch": maha(model.glitch),
                 "tail_background": tail(model.tail_background), "tail_glitch": tail(model.tail_glitch),
                 "head": model.head.state_dict(), "hidden": model.head.net[0].out_features,
-                "veto_cut": model.veto_cut, "use_veto": model.use_veto}, str(path))
+                "veto_cut": model.veto_cut, "use_veto": model.use_veto, "logit_column": model.logit_column},
+               str(path))
 
 
 def load_parts(path) -> TwoDistance:
@@ -255,7 +280,7 @@ def load_parts(path) -> TwoDistance:
     head.load_state_dict(p["head"])
     return TwoDistance(MahalanobisBackground(**p["background"]), MahalanobisBackground(**p["glitch"]),
                        TailCalibration(**p["tail_background"]), TailCalibration(**p["tail_glitch"]), head.eval(),
-                       p["veto_cut"], p["use_veto"]).eval()
+                       p["veto_cut"], p["use_veto"], p.get("logit_column", False)).eval()
 
 
 def shrink_glitches(x: torch.Tensor, is_glitch: torch.Tensor, quiet: torch.Tensor, t_min: float = 4.5,
@@ -339,6 +364,8 @@ def main():
     background = _select(a.reference_dir, get("background_labels", [2]), None, max_ref, seed)
     glitch = _select(a.reference_dir, get("glitch_labels", [1]), None, max_ref, seed)
     signals = None
+    if get("veto", "head") == "strain" and a.signal_dir:
+        print("veto: strain -- the classifier is already trained, --signal-dir is not used")
     if a.signal_dir and get("veto", "head") == "head":
         signals = _select(a.signal_dir, get("signal_labels", None), get("signal_dir_noise_labels", [9, 10]),
                           get("max_signal", None), seed)
@@ -350,7 +377,8 @@ def main():
                                    device="cuda" if torch.cuda.is_available() else "cpu", **opts)
     torch.jit.save(torch.jit.script(model), str(out))
     save_parts(model, out.with_name("model_parts.pt"))
-    s = -model(torch.as_tensor(np.asarray(background[:100000], dtype=np.float32)))
+    with torch.no_grad():
+        s = -model(torch.as_tensor(np.asarray(background[:100000], dtype=np.float32)))
     info.update(reference_dir=str(a.reference_dir), signal_dir=a.signal_dir,
                 reference_score_quantiles={q: float(torch.quantile(s, q)) for q in (0.5, 0.99, 0.999)})
     with open(out.with_suffix(".json"), "w") as f:

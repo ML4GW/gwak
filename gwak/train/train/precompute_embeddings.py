@@ -121,6 +121,9 @@ if __name__=='__main__':
                              '(two_distance.shrink_glitches); on-the-fly branch only')
     parser.add_argument('--glitch-shrink-labels', type=int, nargs=2, default=[1, 2], metavar=('GLITCH', 'BACKGROUND'),
                         help='labels of Glitch and Background kernels in this run (--signal-type noise: 1 2)')
+    parser.add_argument('--kernels', type=str, default=None,
+                        help='Optional .npy for the whitened kernels (N, C, T) themselves, float16, in the order of '
+                             '--labels: the training set of glitch_classifier.py; on-the-fly branch only')
     parser.add_argument('--dataset-path', type=str, default=None,
                         help='Path to a saved dataset (.npz or .h5) with shape (N,2,T). If provided, embeddings are computed on it instead of generating on the fly.')
     
@@ -211,6 +214,9 @@ if __name__=='__main__':
     all_labels = []
     all_embeddings = []
     all_correlations = []
+    all_kernels = []
+    if args.kernels and args.dataset_path is not None:
+        raise ValueError("--kernels is only implemented for on-the-fly generation")
 
     # ========== BRANCH: use saved dataset if provided ==========
     if args.dataset_path is not None:
@@ -314,6 +320,8 @@ if __name__=='__main__':
                 correlations = feature_extractor(
                     processed,
                 ).numpy(force=True)
+                if args.kernels:
+                    all_kernels.append(processed.to(torch.float16).numpy(force=True))
 
                 # Save inputs
                 all_labels.append(labels.numpy(force=True))
@@ -360,3 +368,8 @@ if __name__=='__main__':
 
     np.save(args.labels, all_labels)
     print('Labels shape', all_labels.shape)
+
+    if args.kernels:
+        all_kernels = np.concatenate(all_kernels, axis=0)
+        np.save(args.kernels, all_kernels)
+        print('Kernels shape', all_kernels.shape)
