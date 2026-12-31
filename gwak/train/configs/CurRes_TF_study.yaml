@@ -122,7 +122,7 @@ data:
     snr_prior:
       class_path: trainer.prior.CurriculumPowerLaw   # power law above a floor that falls during training
       init_args:
-        minimum: 4
+        minimum: 6       # the reference training set has no signals below SNR 6 (10th percentile 6.3)
         maximum: 50
         index: -3
         start: 20      # the floor at the first step ...

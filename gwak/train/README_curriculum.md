@@ -4,7 +4,8 @@ This is the residual embedding of `README_stratres.md` with one change to how th
 
 ## What is different from `StratRes_TF_gwak`
 
-- **SNR prior.** `trainer.prior.CurriculumPowerLaw`: a power law above a floor. The floor starts at `start` (SNR 20) and falls log-linearly to `minimum` (SNR 4) over the first `ramp` (60 %) of the training; the rest of the training sees the whole range. The child sets the prior's `progress` every step.
+- **SNR prior.** `trainer.prior.CurriculumPowerLaw`: a power law above a floor. The floor starts at `start` (SNR 20) and falls log-linearly to `minimum` (SNR 6) over the first `ramp` (60 %) of the training; the rest of the training sees the whole range. The child sets the prior's `progress` every step.
+- **SNR range.** Both stages draw SNR from 6 to 50 (index -3), the range of the reference training set. The other configs of this repository start at 4; with that floor more than half of the injections are quieter than anything the reference training saw.
 - **Validation.** The curriculum is switched off during validation, so `val/loss` is measured on the plain power law in every epoch.
 - **Exported checkpoint.** `export: last`. With a curriculum the training loss rises while the floor falls, so the best-loss checkpoint is an early one that has only seen loud injections.
 - **Signal classes.** All seven available families (`SupCon_TF_gwak` / `StratRes_TF_gwak` use SineGaussian and BBH only).

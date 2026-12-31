@@ -112,6 +112,6 @@ data:
     snr_prior:
       class_path: ml4gw.distributions.PowerLaw
       init_args:
-        minimum: 4
+        minimum: 6       # the reference training set has no signals below SNR 6 (10th percentile 6.3)
         maximum: 50
         index: -3
