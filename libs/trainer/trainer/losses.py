@@ -98,3 +98,24 @@ class SupervisedSimCLRLoss(nn.Module):
         loss = loss.view(anchor_count, batch_size).mean()
 
         return loss
+
+
+def standard_normal_quantiles(n, device):
+    """Quantiles of N(0, 1) at the plotting positions (k - 0.5) / n, k = 1..n."""
+    p = (torch.arange(n, device=device, dtype=torch.float32) + 0.5) / n
+    return torch.sqrt(torch.tensor(2.0, device=device)) * torch.erfinv(2.0 * p - 1.0)
+
+
+def sigreg_loss(z, n_slices=256):
+    """Sketched Isotropic Gaussian Regularization (SIGReg, after LeJEPA).
+
+    Projects the batch z (B, D) onto n_slices random unit directions and, per
+    slice, takes the squared 1-D Wasserstein-2 distance between the sorted
+    projections and the standard-normal quantiles. The mean over slices
+    approximates the deviation of the distribution of z from N(0, I).
+    """
+    b, d = z.shape
+    directions = F.normalize(torch.randn(d, n_slices, device=z.device), dim=0)
+    proj_sorted, _ = torch.sort(z @ directions, dim=0)
+    q = standard_normal_quantiles(b, z.device).unsqueeze(1)
+    return ((proj_sorted - q) ** 2).mean()

@@ -1,0 +1,27 @@
+# Step 1: python cli.py --config <this> make_seg_list --segment_list segs.npy
+make_seg_list:
+  ifos: &ifos ["H1", "L1"]
+  state_flag: &state_flag ["DMT-ANALYSIS_READY:1", "DMT-ANALYSIS_READY:1"]
+  open_state_flag: ["H1_BURST_CAT1", "L1_BURST_CAT1"]
+  version_tag: &version_tag O4b_cat1_background
+  ana_start: 1396417050 # Start (UTC):  2024-04-06 05:37:12+00:00
+  ana_end: 1422118818   # End (UTC):    2025-01-28 17:00:00+00:00
+  dqsegdb_url: https://segments.igwn.org
+  # host: datafind.ldas.cit:80 #
+  host: &host datafind.igwn.org
+  logger: null
+
+# Step 2: python cli.py --config <this> get_strain --segments segs.npy
+get_strain:
+  ifos: *ifos
+  state_flag: *state_flag
+  version_tag: *version_tag
+  channels: ["GDS-CALIB_STRAIN_CLEAN", "GDS-CALIB_STRAIN_CLEAN"]
+  frame_type: ["HOFT_C00", "HOFT_C00"]
+  sample_rate: 4096
+  save_dir: null
+  verbose: False
+  host: *host
+  logger: null
+  compression: lzf # lzf, gzip, or null
+  overwrite: False

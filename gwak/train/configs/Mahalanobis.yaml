@@ -1,0 +1,13 @@
+# Mahalanobis background model (train/mahalanobis.py), in place of the flow: a Gaussian fitted to the embeddings of
+# background kernels; score = - Mahalanobis distance (lower = more anomalous, as the flow's log-probability).
+# Fitted in closed form by rule train_mahalanobis (not cli_fm.py) from the precompute_embeddings output.
+model:
+  class_path: mahalanobis.MahalanobisBackground
+  init_args:
+    feats_mode: embedding    # combine_models.py: the metric model takes the embedding ...
+    apply_context: false     # ... and no correlation features
+    ridge: 1.0e-6            # covariance + ridge * trace / dim * identity
+    clip: 30.0               # standardised columns are clipped to +-clip
+    reference_labels: [2]    # precompute --signal-type noise labels: 1 = Glitch, 2 = Background; null = all
+    max_reference: null      # null = every selected event
+    seed: 0

@@ -1,0 +1,85 @@
+# SNR-stratified residual child of SupCon_TF_gwak.yaml (train/residual.py): stage 2 of 2.
+# train.smk (rule train_cl_child) passes --model.init_args.init_from <parent model_JIT.pt>.
+# Loss on r = z - mu_class: NT-Xent between the two views of an event + lam_sigreg * SIGReg(r).
+# Batches are SNR-stratified: every signal class is drawn uniformly over the SNR bins of snr_prior.edges.
+# The saved model_JIT.pt is [parent ; child], 2 * d_output = 128 wide. See README_stratres.md.
+seed_everything: 0
+trainer:
+  callbacks:
+    - class_path: trainer.callbacks.ValidationCallback
+  accelerator: gpu
+  devices: [0]
+  logger:
+    class_path: lightning.pytorch.loggers.WandbLogger
+    init_args:
+      project: gwak2_embeddings
+      entity: gwak
+  log_every_n_steps: 10
+  max_epochs: 25
+  limit_val_batches: 10
+  check_val_every_n_epoch: 1
+  precision: 32   # the spectrogram front end needs fp32
+ckpt_path: null
+model:
+  class_path: train.cl_models.ResidualSupCon
+  init_args:
+    num_ifos: 2
+    d_output: 64
+    stage: res
+    init_from: null      # set by train.smk
+    join_parent: true    # export [parent ; child]
+    temperature: 0.5
+    lam_sigreg: 5.0
+    n_slices: 256
+    n_centroid_batches: 40   # batches that only measure the parent's class centroids (plain power-law SNR)
+    max_shift: 2048      # joint circular shift over the whole 1 s kernel (position-independent embedding)
+    max_ifo_shift: 41
+    aug_noise: 0.3
+    lr: 1e-3
+    weight_decay: 1e-4
+    pct_start: 0.05
+data:
+  class_path: train.dataloader.SignalDataloader
+  init_args:
+    signal_classes:
+      - "SineGaussian"
+      - "BBH"
+      - "Background"
+      - "Glitch"
+    priors:
+      - class_path: trainer.prior.SineGaussianBBC # SineGaussian
+      - class_path: trainer.prior.LAL_BBHPrior # BBH
+      - null # Background
+      - null # Glitch
+    waveforms:
+      - class_path: ml4gw.waveforms.SineGaussian # SineGaussian
+        init_args:
+          sample_rate: 4096
+          duration: 3.0
+      - class_path: ml4gw.waveforms.IMRPhenomPv2 # BBH
+        init_args: {}
+      - null # Background
+      - null # Glitch
+    extra_kwargs:
+      - null # SineGaussian
+      - ringdown_duration: 0.9 # BBH
+      - null # Background
+      - null # Glitch
+    sample_rate: 4096
+    kernel_length: 1.0
+    psd_length: 16
+    fduration: 2
+    fftlength: 2
+    batch_size: 512
+    batches_per_epoch: 326   # 15 x 326 steps of 512, the schedule of the reference training
+    num_workers: 16
+    data_saving_file: null
+    anneal_snr: false
+    data_tag: O4_MDC_background_snr-g10_16sec_psd
+    snr_prior:
+      class_path: trainer.prior.StratifiedPowerLaw   # every bin with equal probability, power law inside a bin
+      init_args:
+        minimum: 4
+        maximum: 50
+        index: -3
+        edges: [6, 8, 10, 12, 15, 20, 30]

@@ -1,1 +1,1 @@
-from .losses import SupervisedSimCLRLoss
+from .losses import SupervisedSimCLRLoss, sigreg_loss

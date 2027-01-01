@@ -1,5 +1,4 @@
 import h5py
-import yaml
 import logging
 import argparse
 import numpy as np
@@ -18,78 +17,126 @@ from torch.utils.data import random_split
 import ml4gw
 from ml4gw.dataloading import Hdf5TimeSeriesDataset
 from ml4gw.transforms import SpectralDensity, Whiten, SnrRescaler, SnrRescaler_Online
-from ml4gw.gw import compute_observed_strain, get_ifo_geometry, compute_network_snr
+from ml4gw.gw import compute_network_snr
 
 from torch.distributions.uniform import Uniform
 from torch.distributions import TransformedDistribution, Distribution
 from ml4gw.distributions import Cosine, PowerLaw, LogNormal, LogUniform
 from ml4gw.waveforms import GenerateString
-import data
-from data.prior import FakeGlitchPrior
+from trainer.prior import FakeGlitchPrior
+from trainer.waveform import torch_device, generate_waveforms_standard, generate_waveforms_bbh
+from trainer.waveform import FakeGlitchMaker
 from abc import ABC
 import copy
 import sys
 
-import threading
-from queue import Queue
 import time
 
 from typing import Union
 
-from scipy import signal
-from transforms import TorchBandpassFIR, hrrs_value
-
-def get_filt_coeffs(freq_low, freq_high, sample_rate, output="ba", order=3):
-    coeffs = []
-    for Wn in zip(freq_low, freq_high):
-        coeff = signal.butter(
-            order, Wn, btype="bandpass", fs=sample_rate, output=output
-        )
-        coeffs.append(coeff)
-    return coeffs
+from transforms import TorchBandpassFIR, CCSN_Injector, load_h5_as_dict
+from transforms import get_column_indices
+from machinery.loggers import gwak_logger, Pathfinder
+from machinery import gwak_data_dir, gwak_dir, gwak_output_dir
+ 
 
 
 class EmbeddingLoader(pl.LightningDataModule):
-    def __init__(self, embedding_path, labels_path=None, c_path=None, val_split=0.2, batch_size=32, num_workers=0):
+    def __init__(
+        self,
+        ifo,
+        data_ver,
+        model_version,
+        val_split=0.2,
+        batch_size=32,
+        num_workers=0
+    ):
         super().__init__()
-        self.embedding_path = Path(embedding_path)
-        self.labels_path = Path(labels_path) if labels_path else None
-        self.c_path = Path(c_path) if c_path else None
+
+        # self.embedding_path = Path(embedding_path)
+
+        self.ifo = ifo
+        self.data_ver = data_ver
+        self.model_version = model_version
         self.val_split = val_split
         self.batch_size = batch_size
         self.num_workers = num_workers
 
-    def setup(self, stage=None):
-        x = torch.tensor(np.load(self.embedding_path), dtype=torch.float32)
-        self.x_mean = x.mean(0)
-        self.x_std = x.std(0).clamp(min=1e-8)
 
-        if self.c_path and self.c_path.exists():
-            c = torch.tensor(np.load(self.c_path), dtype=torch.float32)
-            assert len(x) == len(c), "x and c must have the same number of samples"
-            self.c_mean = c.mean(0)
-            self.c_std = c.std(0).clamp(min=1e-8)
-            dataset = TensorDataset(x, c)
-        elif self.labels_path and self.labels_path.exists():
-            self.c_mean = torch.zeros(1)
-            self.c_std = torch.ones(1)
-            l = torch.tensor(np.load(self.labels_path), dtype=torch.float32)
-            assert len(x) == len(l), "x and l must have the same number of samples"
-            dataset = TensorDataset(x, l)
+    def setup(self, stage=None):
+
+
+        trainer_module = self.trainer.lightning_module
+        feature_mode = trainer_module.feature_mode
+        data_cols = get_column_indices(feature_mode)
+        feature_dir = gwak_output_dir(
+            f"data/{self.ifo}/{self.data_ver}/{self.model_version}_corr21/noise"
+        )
+
+        self.embedding_path = feature_dir("embeddings.npy")
+        self.features_path = feature_dir("correlations.npy")
+        self.labels_path = feature_dir("correlations.npy")
+
+        if trainer_module.feats_mode == "embedding":
+
+            inputs = torch.as_tensor(
+                np.load(self.embedding_path, mmap_mode="r"),
+                dtype=torch.float32
+            )
+            contexts = torch.as_tensor(
+                np.load(self.features_path, mmap_mode="r")[:, data_cols],
+                dtype=torch.float32
+            )
         else:
-            self.c_mean = torch.zeros(1)
-            self.c_std = torch.ones(1)
-            dataset = TensorDataset(x)
+            inputs = torch.as_tensor(
+                np.load(self.features_path, mmap_mode="r")[:, data_cols],
+                dtype=torch.float32
+            )
+            contexts = torch.as_tensor(
+                np.load(self.embedding_path, mmap_mode="r"),
+                dtype=torch.float32
+            )
+
+
+        assert len(inputs) == len(contexts), "x and c must have the same number of samples"
+        dataset = TensorDataset(inputs, contexts)
+        self.inputs_mean = inputs.mean(0)
+        self.inputs_std = inputs.std(0).clamp(min=1e-8)
+        self.contexts_mean = contexts.mean(0)
+        self.contexts_std = contexts.std(0).clamp(min=1e-8)
+
+        if self.features_path and self.features_path.exists():
+            pass
+        elif self.labels_path and self.labels_path.exists():
+            self.features_mean = torch.zeros(1)
+            self.features_std = torch.ones(1)
+            labels = torch.from_numpy(np.load(self.labels_path), dtype=torch.float32)
+            assert len(embd) == len(labels), "x and l must have the same number of samples"
+            dataset = TensorDataset(embd, labels)
+        else:
+            self.features_mean = torch.zeros(1)
+            self.features_std = torch.ones(1)
+            dataset = TensorDataset(embd)
 
         val_size = int(len(dataset) * self.val_split)
         train_size = len(dataset) - val_size
         self.train_dataset, self.val_dataset = random_split(dataset, [train_size, val_size])
 
     def train_dataloader(self):
-        return torch.utils.data.DataLoader(self.train_dataset, batch_size=self.batch_size, shuffle=True, num_workers=self.num_workers)
+        return torch.utils.data.DataLoader(
+            self.train_dataset,
+            batch_size=self.batch_size,
+            shuffle=True,
+            num_workers=self.num_workers
+        )
 
     def val_dataloader(self):
-        return torch.utils.data.DataLoader(self.val_dataset, batch_size=self.batch_size, shuffle=False, num_workers=self.num_workers)
+        return torch.utils.data.DataLoader(
+            self.val_dataset,
+            batch_size=self.batch_size,
+            shuffle=False,
+            num_workers=self.num_workers
+        )
 
     def test_dataloader(self):
         return None
@@ -155,8 +202,8 @@ class TimeSlidesDataloader(pl.LightningDataModule):
         self._logger = self.get_logger()
 
         bandpass = TorchBandpassFIR(
-            lowcut=30,
-            highcut=2047,
+            highpass=30,
+            lowpass=2047,
             sample_rate=self.sample_rate
         )
 
@@ -342,7 +389,7 @@ class GwakBaseDataloader(pl.LightningDataModule):
 
     def __init__(
         self,
-        data_dir: Path,
+        data_tag: str,
         sample_rate: int,
         kernel_length: float, # how many data points
         psd_length: int, # for whitening
@@ -351,12 +398,15 @@ class GwakBaseDataloader(pl.LightningDataModule):
         batch_size: int,
         batches_per_epoch: int,
         num_workers: int,
+        highpass: float = 30,
         glitch_root: Path = None,
         data_saving_file: Path = None,
         ifos: str = 'HL',
         remake_cache: bool = False, # whether to remake the glitch cache file for the h5s
+        model_mode: Optional[str] = None,
     ):
         super().__init__()
+        data_dir = gwak_data_dir(suffix=f"{ifos}/{data_tag}")()
         self.train_fnames, self.val_fnames, self.test_fnames = self.train_val_test_split(data_dir)
         self.sample_rate = sample_rate
         self.kernel_length = kernel_length
@@ -369,6 +419,8 @@ class GwakBaseDataloader(pl.LightningDataModule):
         self.glitch_root = glitch_root
         self.data_saving_file = data_saving_file
         self.remake_cache = remake_cache
+        self.model_mode = model_mode
+        self.highpass = highpass
         if type(ifos) == list:
             self.ifos = ifos
         else:
@@ -376,8 +428,10 @@ class GwakBaseDataloader(pl.LightningDataModule):
             if self.ifos not in [['H1', 'L1'], ['H1', 'V1'], ['L1', 'V1'], ['H1', 'L1', 'V1']]:
                 print(f"Unrecognized ifo configuration {self.ifos}, please specify a valid one")
                 sys.exit(1)
+        self.num_ifos = len(self.ifos)
         print("ifos are", self.ifos)
         print("data dir is", data_dir)
+        print("Number of ifos are", self.num_ifos)
 
         if self.data_saving_file is not None:
             Path(self.data_saving_file.parents[0]).mkdir(parents=True, exist_ok=True)
@@ -396,21 +450,30 @@ class GwakBaseDataloader(pl.LightningDataModule):
         }
 
         bandpass = TorchBandpassFIR(
-                    lowcut=30,
-                    highcut=2047,
-                    sample_rate=self.sample_rate
+            highpass=highpass,
+            lowpass=2047,
+            sample_rate=self.sample_rate
         )
 
         whitener = Whiten(
             self.fduration,
             self.sample_rate,
-            highpass = 30,
+            highpass=highpass,
         )
 
-        spectral_density = SpectralDensity(self.sample_rate, self.fftlength, average='median')
-        self.bandpass = bandpass.to('cuda') if torch.cuda.is_available() else bandpass
-        self.whitener = whitener.to('cuda') if torch.cuda.is_available() else whitener
-        self.spectral_density = spectral_density.to('cuda') if torch.cuda.is_available() else spectral_density
+        spectral_density = SpectralDensity(
+            self.sample_rate,
+            self.fftlength,
+            average='median'
+        )
+
+        device = "cpu"
+        if torch.cuda.is_available():
+            device = "cuda"
+        self.device = device
+        self.bandpass = bandpass.to(device)
+        self.whitener = whitener.to(device)
+        self.spectral_density = spectral_density.to(device)
 
     def train_val_test_split(self, data_dir, val_split=0.1, test_split=0.1):
         all_files = list(Path(data_dir).glob('*.h5')) + list(Path(data_dir).glob('*.hdf5'))
@@ -520,7 +583,12 @@ class GwakBaseDataloader(pl.LightningDataModule):
         return logger
 
     def whiten(self, batch):
-
+        batch_size = batch.shape[0]
+        if self.model_mode == "random":
+            return torch.randn(
+                (batch_size,self.num_ifos,self.sample_rate),
+                device=self.device
+            )
         # split batch into psd data and data to be whitened
         split_size = int((self.kernel_length + self.fduration) * self.sample_rate)
         splits = [batch.size(-1) - split_size, split_size]
@@ -543,7 +611,10 @@ class GwakBaseDataloader(pl.LightningDataModule):
             [batch] = batch
             # inject waveforms; maybe also whiten data preprocess etc..
             batch = self.whiten(batch)
-
+            batch_size = batch.shape[0]
+            if self.model_mode == "random":
+                label = torch.ones(batch_size)
+                return batch, label
             if self.trainer.training and (self.data_saving_file is not None):
 
                 step_name = f"Training/Step_{self.trainer.global_step:06d}_BK"
@@ -583,12 +654,23 @@ class SignalDataloader(GwakBaseDataloader):
         whiten: bool = True,   # make whitening optional
         **kwargs
     ):
+
+        for name, value in {
+            "signal_classes": signal_classes,
+            "waveforms": waveforms,
+            "priors": priors,
+            "extra_kwargs": extra_kwargs,
+        }.items():
+            if not isinstance(value, list):
+                raise TypeError(
+                    f"{name} must be a list, got {type(value).__name__}"
+                )
         super().__init__(*args, **kwargs)
-        self.signal_classes = signal_classes if type(signal_classes) == list else [signal_classes]
         self.num_classes = len(signal_classes)
-        self.waveforms = waveforms if type(waveforms) == list else [waveforms]
-        self.priors = priors if type(priors) == list else [priors]
-        self.extra_kwargs = extra_kwargs if type(extra_kwargs) == list else [extra_kwargs]
+        self.signal_classes = signal_classes
+        self.waveforms = waveforms
+        self.priors = priors
+        self.extra_kwargs = extra_kwargs
         self.loader_mode = loader_mode
         self.anneal_snr = anneal_snr
         self.snr_init_factor = snr_init_factor
@@ -609,9 +691,12 @@ class SignalDataloader(GwakBaseDataloader):
             "WhiteNoiseBurst":5,
             "CCSN":6,
             "Background":7,
-            "Glitch":7,
-            "FakeGlitch":8,
-            "MultiSineGaussian":9
+            # "Glitch":7,
+            # "FakeGlitch":8,
+            # "MultiSineGaussian":9
+            "Glitch":8,
+            "FakeGlitch":9,
+            "MultiSineGaussian":10
         }
         self.all_signal_label_names = {
             1:"SineGaussian",
@@ -620,11 +705,16 @@ class SignalDataloader(GwakBaseDataloader):
             4:"Strings (Cusp/Kink/2Kink)",
             5:"WhiteNoiseBurst",
             6:"CCSN",
-            7:"Bkg/Glitch",
-            8:"FakeGlitch",
-            9:"MultiSineGaussian"
+            # 7:"Bkg/Glitch",
+            # 8:"FakeGlitch",
+            # 9:"MultiSineGaussian"
+            7: "Background",
+            8: "Glitch",
+            9: "FakeGlitch",
+            10: "MultiSineGaussian"
         }
-
+        # self.noise_type = ["Bkg/Glitch"]
+        self.noise_type = ["Glitch", "Background"]
         self.signal_configs = []
         for i in range(len(signal_classes)):
             signal_config = copy.deepcopy(self.config)
@@ -638,12 +728,9 @@ class SignalDataloader(GwakBaseDataloader):
         self.phic_prior = Uniform(0, 2 * torch.pi)
 
         # CCSN second-derivitive waveform data if using
-        file_path = Path(__file__).resolve()
-        # To Do: Change this to absolute path, and perhaps 
-        # make a wapper function to contorl the input yaml and data source
         self.ccsn_dict = load_h5_as_dict(
-            chosen_signals=file_path.parents[2] / "data/configs/ccsn.yaml",
-            source_file=Path(file_path.parents[3] / "gwak-dlc/Resampled/")
+            chosen_signals=gwak_dir(suffix="gwak/data/configs")("ccsn.yaml"),
+            source_file=gwak_dir(suffix="gwak-dlc")("Resampled"),
         )
         self.generate_waveforms_ccsn = CCSN_Injector(
             ifos=self.ifos,
@@ -661,7 +748,7 @@ class SignalDataloader(GwakBaseDataloader):
 
         # new computation for when several classes have the same label (e.g. merging strings)
         if self.rebalance_classes:
-            uniq,counts = np.unique([self.all_signal_labels[signal_class] for signal_class in self.signal_classes], return_counts=True)
+            uniq, counts = np.unique([self.all_signal_labels[signal_class] for signal_class in self.signal_classes], return_counts=True)
             frac_per_label = 1.0/len(uniq)
             counts_per_label = {}
             for label,ct in zip(uniq,counts):
@@ -678,13 +765,6 @@ class SignalDataloader(GwakBaseDataloader):
                     for i in range(deficit):
                         self.num_per_class[i] += 1
 
-        # save correspondence between numerical labels and signal names
-        # convention is label 1 = first signal, label 2 = second signal, etc.
-        #class_labels = [i+1 for i in range(self.num_classes)]
-        #if self.data_saving_file is not None:
-        #    self.data_group.create_dataset("class_label_numbers",data=np.array(class_labels))
-        #    self.data_group["class_label_names"] = self.signal_classes
-
         # make a list of signals we can use for "fake" glitch generation
         # i.e. where we populate one ifo with a signal and the other with nothing
         # use only signals for which waveforms/priors are easy
@@ -694,24 +774,12 @@ class SignalDataloader(GwakBaseDataloader):
             self.fakeGlitchMaker = FakeGlitchMaker(config=fakeGlitch_config,signals=fakeGlitch_types)
 
         self.snr_prior = snr_prior
-        highpass = 30
-        bandpass = TorchBandpassFIR(
-            lowcut=highpass,
-            highcut=2047,
-            sample_rate=self.sample_rate
-        )
+
         rescaler = SnrRescaler_Online(
             sample_rate = self.sample_rate,
-            highpass = highpass
-        )
-        whitener = Whiten(
-            self.fduration,
-            self.sample_rate,
-            highpass = highpass,
+            highpass = self.highpass
         )
 
-        self.bandpass = bandpass.to('cuda') if torch.cuda.is_available() else bandpass
-        self.whitener = whitener.to('cuda') if torch.cuda.is_available() else whitener
         self.rescaler = rescaler.to('cuda') if torch.cuda.is_available() else rescaler
 
     def get_snr_factor(self,current_epoch):
@@ -752,14 +820,14 @@ class SignalDataloader(GwakBaseDataloader):
             coincident=False,
             mode=self.loader_mode
         )
+
+        train_glitch_dataset = None
         if self.has_glitch:
             train_glitch_dataset = self.make_dataset(
                 self.train_fnames,
                 coincident=True,
                 mode="glitch"
             )
-        else:
-            train_glitch_dataset = None
 
         train_paired_dataset = CleanGlitchPairedDataset(
             train_clean_dataset,
@@ -767,8 +835,8 @@ class SignalDataloader(GwakBaseDataloader):
         )
 
         return torch.utils.data.DataLoader(
-            train_paired_dataset, 
-            batch_size=None, 
+            train_paired_dataset,
+            batch_size=None,
             num_workers=self.num_workers,
         )
 
@@ -778,16 +846,24 @@ class SignalDataloader(GwakBaseDataloader):
             coincident=False,
             mode=self.loader_mode
         )
+
+        val_glitch_dataset = None
         if self.has_glitch:
             val_glitch_dataset = self.make_dataset(
                 self.val_fnames,
                 coincident=True,
                 mode="glitch"
             )
-        else:
-            val_glitch_dataset = None
-        val_paired_dataset = CleanGlitchPairedDataset(val_clean_dataset, val_glitch_dataset)
-        return torch.utils.data.DataLoader(val_paired_dataset, batch_size=None)
+            
+        val_paired_dataset = CleanGlitchPairedDataset(
+            val_clean_dataset,
+            val_glitch_dataset
+        )
+        return torch.utils.data.DataLoader(
+            val_paired_dataset,
+            batch_size=None,
+            num_workers=int(self.num_workers/2),
+        )
 
     def test_dataloader(self):
         test_clean_dataset = self.make_dataset(
@@ -828,7 +904,8 @@ class SignalDataloader(GwakBaseDataloader):
                 )
             elif signal_class == "CCSN":
                 responses, dec, phic, hrss_raw = self.generate_waveforms_ccsn(
-                    total_counts=self.num_per_class[i]
+                    total_counts=self.num_per_class[i],
+                    device=torch_device(),
                 )
                 params, ra = None, None
             elif signal_class in ["Background", "Glitch"]:
@@ -949,7 +1026,7 @@ class SignalDataloader(GwakBaseDataloader):
 
             snrs = torch.zeros(len(whitened)).to('cuda' if torch.cuda.is_available() else 'cpu')
             # if waveforms is not None:
-            if waveform_class not in ["Background", "Glitch", "FakeGlitch", "CCSN"]:
+            if waveform_class not in ["Background", "Glitch", "FakeGlitch"]:
                 snrs = compute_network_snr(rescaled_waveforms, psds_resampled, self.sample_rate, highpass=30)
 
             if waveform_class in ["Background", "Glitch", "FakeGlitch"]:
@@ -1042,9 +1119,33 @@ class SignalDataloader(GwakBaseDataloader):
         hrss = hrss_raw * snr_scaling
         return batch, snrs, hrss
 
+    def align_params(self, params, ras, decs, phics, perm):
+        # Per-class parameters in the order of the permuted batch: entry k of
+        # class i belongs to the k-th sample with indexed label i+1.
+        aligned = []
+        idx_lo = 0
+        for i in range(self.num_classes):
+            n = self.num_per_class[i]
+            order = perm[(perm >= idx_lo) & (perm < idx_lo + n)] - idx_lo
+            class_params = dict(params[i]) if isinstance(params[i], dict) else {}
+            for name, value in [("ra", ras[i]), ("dec", decs[i]), ("phic", phics[i])]:
+                if value is not None:
+                    class_params[name] = value
+            for name, value in class_params.items():
+                value = torch.as_tensor(value)
+                # Constant priors give a single value rather than one per sample
+                if value.numel() == 1:
+                    value = value.flatten().expand(n)
+                class_params[name] = value.to(order.device)[order]
+            aligned.append(class_params)
+            idx_lo += n
+        return aligned
 
     def on_after_batch_transfer(self, batch, dataloader_idx, local_test=False):
-
+        # _start_time = time.time()
+        # print("======================================================")
+        # print("Starting on_after_batch_transfer()")
+        
         if local_test or self.trainer.training or self.trainer.validating or self.trainer.sanity_checking:
             clean_batch, glitch_batch = batch
             clean_batch = clean_batch.to('cuda' if torch.cuda.is_available() else 'cpu')
@@ -1066,24 +1167,36 @@ class SignalDataloader(GwakBaseDataloader):
                 self._logger.info('batch fucked')
             # inject waveforms; maybe also whiten data preprocess etc..
             if local_test:
-                _clean_batch, _snrs, _hrss = self.multiInject_SNR_hrss(waveforms, clean_batch, hrss_raw)
+                _clean_batch, _snrs, _hrss = self.multiInject_SNR_hrss(
+                    waveforms, clean_batch, hrss_raw
+                )
             else:
                 _clean_batch = self.multiInject(waveforms, clean_batch)
             if self.has_glitch:
-                glitch_batch = self.inject(glitch_batch, waveforms[self.signal_classes.index("Glitch")], "Glitch")
+                glitch_batch = self.inject(
+                    glitch_batch, waveforms[self.signal_classes.index("Glitch")], "Glitch"
+                )
 
             while torch.any(torch.isnan(_clean_batch)):
                 self._logger.info('batch fucked after inject, regenerating')
-                waveforms, params, ras, decs, phics, hrss_raw = self.generate_waveforms(_clean_batch.shape[0])
+                waveforms, params, ras, decs, phics, hrss_raw = self.generate_waveforms(
+                    _clean_batch.shape[0]
+                )
                 if local_test:
-                    _clean_batch, _snrs, _hrss = self.multiInject_SNR_hrss(waveforms, clean_batch, hrss_raw)
+                    _clean_batch, _snrs, _hrss = self.multiInject_SNR_hrss(
+                        waveforms,
+                        clean_batch,
+                        hrss_raw
+                    )
                 else:
                     _clean_batch = self.multiInject(waveforms, clean_batch)
 
 
             clean_batch = _clean_batch
             # new labeling scheme
-            labels = torch.cat([self.all_signal_labels[c]*torch.ones(self.num_per_class[i]) for i,c in zip(np.arange(self.num_classes),self.signal_classes)])
+            labels = torch.cat(
+                [self.all_signal_labels[c]*torch.ones(self.num_per_class[i]) for i,c in zip(np.arange(self.num_classes),self.signal_classes)]
+            )
             indexed_labels = torch.cat([(i+1)*torch.ones(self.num_per_class[i]) for i in range(self.num_classes)])
             labels = labels.to('cuda') if torch.cuda.is_available() else labels
 
@@ -1097,12 +1210,13 @@ class SignalDataloader(GwakBaseDataloader):
             if local_test:
                 snrs = _snrs[perm]
                 hrss = _hrss[perm]
+                params = self.align_params(params, ras, decs, phics, perm)
             labels = labels[perm]
             indexed_labels = indexed_labels.to('cuda') if torch.cuda.is_available() else indexed_labels
             indexed_labels = indexed_labels[perm]
 
         if local_test:
-            return batch, indexed_labels, snrs, hrss
+            return batch, indexed_labels, snrs, hrss, params
 
         if self.trainer.training and (self.data_saving_file is not None):
             # Set a warning that when the global_step exceed 1e6,
@@ -1213,368 +1327,6 @@ class AugmentationSignalDataloader(SignalDataloader):
 
             return batch, labels
 
-
-def generate_waveforms_standard(
-    batch_size,
-    prior,
-    waveform,
-    loader,
-    config,
-    ifos,
-    parameters=None,
-    ra=None,
-    dec=None
-):
-    # get detector orientations
-    tensors, vertices = get_ifo_geometry(*ifos)
-
-    # sample from prior and generate waveforms
-    if parameters is None:
-        # The type control of this sampling isn't working correctly
-        # Check the type with KinkkinkBBC f_high = Conston(2048)
-        parameters = prior.sample(batch_size) # dict[str, torch.tensor]
-    if ra is None:
-        ra = loader.ra_prior.sample((batch_size,))
-    if dec is None:
-        dec = loader.dec_prior.sample((batch_size,))
-    phic = loader.phic_prior.sample((batch_size,))
-
-    cross, plus = waveform(**parameters)
-    hrss = hrrs_value(plus, cross, dt=1.0/config['sample_rate'])
-
-    # compute detector responses
-    responses = compute_observed_strain(
-        dec,
-        phic,
-        ra,
-        tensors,
-        vertices,
-        config['sample_rate'],
-        cross=cross.float(),
-        plus=plus.float()
-    )
-    responses = responses.to('cuda') if torch.cuda.is_available() else responses
-
-    return responses, parameters, ra, dec, phic, hrss
-
-def generate_waveforms_bbh(
-    batch_size,
-    prior,
-    waveform,
-    loader,
-    config,
-    ifos,
-    parameters=None,
-    ra=None,
-    dec=None
-):
-    # get detector orientations
-    tensors, vertices = get_ifo_geometry(*ifos)
-
-    if parameters is None:
-        # sample from prior and generate waveforms
-        parameters = prior.sample(batch_size) # dict[str, torch.tensor]
-    if ra is None:
-        ra = loader.ra_prior.sample((batch_size,))
-    if dec is None:
-        dec = loader.dec_prior.sample((batch_size,))
-
-    cross, plus = waveform(**parameters)
-    cross, plus = torch.fft.irfft(cross), torch.fft.irfft(plus)
-    # Normalization
-    cross *= config['sample_rate']
-    plus *= config['sample_rate']
-
-    # roll the waveforms to join
-    # the coalescence and ringdown
-    ringdown_size = int(config['ringdown_duration'] * config['sample_rate'])
-    cross = torch.roll(cross, -ringdown_size, dims=-1)
-    plus = torch.roll(plus, -ringdown_size, dims=-1)
-    hrss = hrrs_value(plus,cross)
-
-    # compute detector responses
-    responses = compute_observed_strain(
-        # parameters['dec'],
-        dec,
-        parameters['phic'], # psi
-        # parameters['ra'],
-        ra,
-        tensors,
-        vertices,
-        config['sample_rate'],
-        cross=cross.float(),
-        plus=plus.float()
-    )
-    responses = responses.to('cuda') if torch.cuda.is_available() else responses
-
-    return responses, parameters, ra, dec, parameters['phic'], hrss
-
-
-def load_h5_as_dict(
-    chosen_signals: Path,
-    source_file: Path
-)-> dict:
-    """Open up a buffer to load in different CCSN wavefroms.
-
-    Args:
-        chosen_signals (Path): A file with names of each wavefrom.
-        source_file (Path): The path that contains reasmpled raw waveform.
-
-    Returns:
-        dict: Time and resampled SQDM of Each waveform
-    """
-    with open(chosen_signals) as f:
-        selected_ccsn = yaml.load(f, Loader=yaml.SafeLoader)
-
-    source_file = Path(source_file)
-
-    grand_dict = {}
-    ccsn_list = []
-
-    for key in selected_ccsn.keys():
-
-        for name in selected_ccsn[key]:
-            ccsn_list.append(f"{key}/{name}")
-
-    for name in ccsn_list:
-
-        with h5py.File(source_file/ f'{name}.h5', 'r', locking=False) as h:
-
-            time = np.array(h['time'][:])
-            quad_moment = h['quad_moment'][:]
-
-        grand_dict[name] =  [time, quad_moment]
-
-    return grand_dict
-
-def get_hp_hc_from_q2ij(
-    q2ij,
-    theta: np.ndarray,
-    phi: np.ndarray
-):
-
-    '''
-    The orientation of GW emition is given by theta, phi
-    '''
-
-    hp =\
-        q2ij[:,0,0]*(np.cos(theta)**2*np.cos(phi)**2 - np.sin(phi)**2).reshape(-1, 1)\
-        + q2ij[:,1,1]*(np.cos(theta)**2*np.sin(phi)**2 - np.cos(phi)**2).reshape(-1, 1)\
-        + q2ij[:,2,2]*(np.sin(theta)**2).reshape(-1, 1)\
-        + q2ij[:,0,1]*(np.cos(theta)**2*np.sin(2*phi) - np.sin(2*phi)).reshape(-1, 1)\
-        - q2ij[:,1,2]*(np.sin(2*theta)*np.sin(phi)).reshape(-1, 1)\
-        - q2ij[:,2,0]*(np.sin(2*theta)*np.cos(phi)).reshape(-1, 1)
-
-    hc = 2*(
-        - q2ij[:,0,0]*(np.cos(theta)*np.sin(phi)*np.cos(phi)).reshape(-1, 1)
-        + q2ij[:,1,1]*(np.cos(theta)*np.sin(phi)*np.cos(phi)).reshape(-1, 1)
-        + q2ij[:,0,1]*(np.cos(theta)*np.cos(2*phi)).reshape(-1, 1)
-        - q2ij[:,1,2]*(np.sin(theta)*np.cos(phi)).reshape(-1, 1)
-        + q2ij[:,2,0]*(np.sin(theta)*np.sin(phi)).reshape(-1, 1)
-    )
-
-    return hp, hc
-
-def padding(
-    time,
-    hp,
-    hc,
-    distance,
-    sample_kernel = 3,
-    sample_rate = 4096,
-    time_shift = -0.15, # shift zero to distination time
-):
-
-    # Two polarization
-    signal = np.zeros([hp.shape[0], 2, int(sample_kernel * sample_rate)])
-
-    half_kernel_idx = int(sample_kernel * sample_rate/2)
-    time_shift_idx = int(time_shift * sample_rate)
-    t0_idx = int(time[0] * sample_rate)
-
-    start = half_kernel_idx + t0_idx + time_shift_idx
-    end = half_kernel_idx + t0_idx + time.shape[0] + time_shift_idx
-
-    signal[:, 0, start:end] = hp / distance.reshape(-1, 1)
-    signal[:, 1, start:end] = hc / distance.reshape(-1, 1)
-
-    return signal
-
-from ml4gw import gw
-from ml4gw.distributions import PowerLaw
-from ml4gw.transforms import SnrRescaler
-class CCSN_Injector:
-
-    def __init__(
-        self,
-        ifos,
-        signals_dict,
-        sample_rate,
-        sample_duration,
-        buffer_duration = 4,
-        off_set = 0.0,
-        time_shift = -0.15
-    ):
-
-        self.tensors, self.vertices = gw.get_ifo_geometry(*ifos)
-
-        self.signals = signals_dict
-        self.ccsn_list = list(self.signals.keys())
-
-        self.sample_rate = sample_rate
-        self.sample_duration = sample_duration
-        self.buffer_duration = buffer_duration
-        self.off_set = off_set
-        self.time_shift = time_shift
-        self.kernel_length = int(sample_duration * sample_rate)
-        self.buffer_length = int(buffer_duration * sample_rate)
-        self.max_center_offset = int((buffer_duration/2 - sample_duration - off_set) * sample_rate)
-
-        if off_set <= -time_shift:
-
-            logging.info(f"Core bounce siganl may leak out of sample kernel by {-time_shift - off_set}")
-
-    def __call__(
-        self,
-        total_counts # batch_size
-    ):
-
-        ccsn_num = len(self.ccsn_list)
-        ccsn_sample = np.random.choice(ccsn_num, total_counts)
-        ccsn_counts = np.eye(ccsn_num)[ccsn_sample].sum(0).astype("int")
-        X = torch.empty((total_counts, 2, self.buffer_length))
-        ccsne_agg_count = 0
-
-        for name, count in zip(self.ccsn_list, ccsn_counts):
-
-            time = self.signals[name][0]
-            quad_moment = torch.Tensor(self.signals[name][1]) * 10
-
-            theta = torch.Tensor(np.random.uniform(0, np.pi, count))
-            phi = torch.Tensor(np.random.uniform(0, 2*np.pi, count))
-
-            hp, hc = get_hp_hc_from_q2ij(
-                quad_moment,
-                theta=theta,
-                phi=phi
-            )
-
-            hp_hc = padding(
-                time,
-                hp,
-                hc,
-                np.random.uniform(1, 10, count),
-                sample_kernel = self.buffer_duration,
-                sample_rate = self.sample_rate,
-                time_shift = self.time_shift, # Core-bounce will be at here
-            )
-
-            X[ccsne_agg_count:ccsne_agg_count+count, :, :] = torch.Tensor(hp_hc)
-
-
-            ccsne_agg_count += count
-        # X = X[:, :, 2048:-2048]
-        dec_distro = Cosine()
-        psi_distro = Uniform(0, np.pi)
-        phi_distro = Uniform(0, 2 * np.pi)
-
-        dec = dec_distro.rsample(total_counts)
-        psi = psi_distro.sample((total_counts,))
-        phi = phi_distro.sample((total_counts,))
-
-        ht = gw.compute_observed_strain(
-            dec,
-            psi,
-            phi,
-            detector_tensors=self.tensors,
-            detector_vertices=self.vertices,
-            sample_rate=self.sample_rate,
-            plus=X[:,0,:],
-            cross=X[:,1,:]
-        )
-
-        ht = ht.to('cuda') if torch.cuda.is_available() else ht
-        hrss = hrrs_value(X[:,0,:], X[:,1,:])
-
-        return ht, dec, phi, hrss
-
-from ml4gw.waveforms import MultiSineGaussian, IMRPhenomPv2, Gaussian, GenerateString, WhiteNoiseBurst
-class FakeGlitchWaveform:
-    def __init__(self,config,selected_signals=None):
-        sample_rate = config['sample_rate']
-        duration = config['fduration'] + config['kernel_length']
-        all_wfs = {
-            "MultiSineGaussian":MultiSineGaussian(sample_rate=sample_rate,duration=duration),
-            "BBH":IMRPhenomPv2(),
-            "Gaussian":Gaussian(sample_rate=sample_rate,duration=duration),
-            "Cusp":GenerateString(sample_rate=sample_rate),
-            "Kink":GenerateString(sample_rate=sample_rate),
-            "Kinkkink":GenerateString(sample_rate=sample_rate),
-            "WhiteNoiseBurst":WhiteNoiseBurst(sample_rate=sample_rate,duration=duration),
-            "CCSN":WhiteNoiseBurst(sample_rate=sample_rate,duration=duration) # dummy value, not used for CCSN. we use Andy's custom implementation
-        }
-        if selected_signals is None:
-            self.selected_signals = all_wfs.keys()
-        else:
-            self.selected_signals = selected_signals
-        self.waveforms = {}
-        for s in self.selected_signals:
-            self.waveforms[s] = all_wfs[s]
-
-class FakeGlitchMaker:
-    def __init__(self, config, signals):
-        self.prior = FakeGlitchPrior(selected_signals=signals)
-        self.waveform = FakeGlitchWaveform(config,selected_signals=signals)
-        self.config = config
-        self.signals = self.prior.selected_signals
-
-    def generate_waveforms(self,batch_size,loader,ifos):
-        num_per = self.prior.num_per_signal(batch_size)
-        all_responses = []
-        all_params = []
-        all_ras = []
-        all_decs = []
-        all_phics = []
-        for i in range(len(self.signals)):
-            signal_class = self.signals[i]
-            num = num_per[i]
-            prior = self.prior.selected_priors[signal_class]
-            waveform = self.waveform.waveforms[signal_class]
-            if signal_class == 'BBH':
-                responses, params, ra, dec, phic = generate_waveforms_bbh(
-                    num,
-                    prior,
-                    waveform,
-                    loader,
-                    self.config,
-                    ifos,
-                    parameters=None,
-                    ra=None,
-                    dec=None
-                )
-            elif signal_class == "CCSN":
-                responses, dec, phic = loader.generate_waveforms_ccsn(
-                    total_counts=num
-                )
-                params, ra = None, None
-            else:
-                responses, params, ra, dec, phic, _ = generate_waveforms_standard(
-                    num,
-                    prior,
-                    waveform,
-                    loader,
-                    self.config,
-                    ifos,
-                    parameters=None,
-                    ra=None,
-                    dec=None
-                )
-            all_responses.append(responses)
-            all_params.append(params)
-            all_ras.append(ra)
-            all_decs.append(dec)
-            all_phics.append(phic)
-        return all_responses, all_params, all_ras, all_decs, all_phics
 
 class GenericDataModule(pl.LightningDataModule):
 

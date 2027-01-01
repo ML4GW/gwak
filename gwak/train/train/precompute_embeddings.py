@@ -7,11 +7,25 @@ import h5py
 import torch
 
 from ml4gw.distributions import PowerLaw
-from ml4gw.waveforms import SineGaussian, IMRPhenomPv2, Gaussian, GenerateString, WhiteNoiseBurst
+from ml4gw.waveforms import (
+    SineGaussian,
+    IMRPhenomPv2,
+    Gaussian,
+    GenerateString,
+    WhiteNoiseBurst
+)
 
 from train.dataloader import SignalDataloader
-from data.prior import SineGaussianBBC, LAL_BBHPrior, GaussianBBC, CuspBBC, KinkBBC, KinkkinkBBC, WhiteNoiseBurstBBC
-from transforms import frequency_cos_similarity
+from trainer.prior import (
+    SineGaussianBBC,
+    LAL_BBHPrior,
+    GaussianBBC,
+    CuspBBC,
+    KinkBBC,
+    KinkkinkBBC,
+    WhiteNoiseBurstBBC
+)
+from transforms.preprocess import FeatureExtractor
 
 device = torch.device('cuda') if torch.cuda.is_available() else 'cpu'
 
@@ -83,19 +97,33 @@ def load_saved_dataset(path):
 if __name__=='__main__':
 
     parser = argparse.ArgumentParser(description='Process and merge ROOT files into datasets.')
-    parser.add_argument('--embedding-model', type=str, default=None)
-    parser.add_argument('--data-dir', type=str)
+
+    parser.add_argument('--data_tag', type=str)
     parser.add_argument('--config', type=str)
     parser.add_argument('--ifos', type=str)
+
+    parser.add_argument('--embedding-model', type=str, default=None)
     parser.add_argument('--embeddings', type=str)
     parser.add_argument('--labels', type=str)
     parser.add_argument('--correlations', type=str)
-    parser.add_argument('--coh_mode', type=str)
+    parser.add_argument(
+        '--latent', type=str, default=None,
+        help='Optional .npy for the latent vector [embedding | correlations] (needs --correlations).'
+    )
+    parser.add_argument('--feature_mode', type=str)
     parser.add_argument('--glitch-root', type=str)
     parser.add_argument('--means', type=str, default=None)
     parser.add_argument('--stds', type=str, default=None)
     parser.add_argument('--nevents', type=int, default=10000)
     parser.add_argument('--signal-type', default=None, help='Use signal_classes, priors, waveforms from config if set')
+    parser.add_argument('--glitch-shrink', type=float, default=None,
+                        help='Shrink Glitch kernels that peak above this many sigma before embedding them '
+                             '(two_distance.shrink_glitches); on-the-fly branch only')
+    parser.add_argument('--glitch-shrink-labels', type=int, nargs=2, default=[1, 2], metavar=('GLITCH', 'BACKGROUND'),
+                        help='labels of Glitch and Background kernels in this run (--signal-type noise: 1 2)')
+    parser.add_argument('--kernels', type=str, default=None,
+                        help='Optional .npy for the whitened kernels (N, C, T) themselves, float16, in the order of '
+                             '--labels: the training set of glitch_classifier.py; on-the-fly branch only')
     parser.add_argument('--dataset-path', type=str, default=None,
                         help='Path to a saved dataset (.npz or .h5) with shape (N,2,T). If provided, embeddings are computed on it instead of generating on the fly.')
     
@@ -103,7 +131,7 @@ if __name__=='__main__':
     args = parser.parse_args()
 
     embed_model = torch.jit.load(args.embedding_model)
-    embed_model.eval()
+    _ = embed_model.eval()
     embed_model.to(device=device)
 
     with open(args.config, 'r') as f:
@@ -112,13 +140,15 @@ if __name__=='__main__':
     sample_rate = config['data']['init_args']['sample_rate']
     kernel_length = config['data']['init_args']['kernel_length']
     psd_length = config['data']['init_args']['psd_length']
+    psd_length = 16
     fduration = config['data']['init_args']['fduration']
     fftlength = config['data']['init_args']['fftlength']
     batch_size = config['data']['init_args']['batch_size']
+    batch_size = 512
     batches_per_epoch = 2000000
     num_workers = 0
     data_saving_file = config['data']['init_args']['data_saving_file']
-
+    feature_extractor = FeatureExtractor(mode="corr21").to(device)
     duration = fduration + kernel_length
     if args.signal_type in ['All', 'ALL', 'all']:
         signal_classes = [
@@ -184,6 +214,9 @@ if __name__=='__main__':
     all_labels = []
     all_embeddings = []
     all_correlations = []
+    all_kernels = []
+    if args.kernels and args.dataset_path is not None:
+        raise ValueError("--kernels is only implemented for on-the-fly generation")
 
     # ========== BRANCH: use saved dataset if provided ==========
     if args.dataset_path is not None:
@@ -210,12 +243,12 @@ if __name__=='__main__':
 
             labels_chunk = labels_arr[start:end] if labels_arr is not None else None
 
-            embeddings = embed_model(processed).detach().cpu().numpy()
+            embeddings = embed_model(processed).numpy(force=True)
+            embeddings = np.random.rand(*embeddings.shape)
             if args.correlations:
-                correlations = frequency_cos_similarity(
+                correlations = feature_extractor(
                     processed,
-                    mode=args.coh_mode
-                ).cpu().detach().numpy()
+                ).numpy(force=True)
 
             if labels_chunk is None:
                 labels_chunk = -1 * np.ones((embeddings.shape[0],), dtype=np.int32)
@@ -236,7 +269,7 @@ if __name__=='__main__':
         with torch.no_grad():
             loader = SignalDataloader(
                 signal_classes, priors, waveforms, extra_kwargs,
-                data_dir=args.data_dir,
+                data_tag=args.data_tag,
                 sample_rate=sample_rate,
                 kernel_length=kernel_length,
                 psd_length=psd_length,
@@ -252,6 +285,7 @@ if __name__=='__main__':
             )
 
             n_iter = args.nevents // batch_size
+            n_shrunk = 0
             train_loader = loader.train_dataloader()
             train_iter = iter(train_loader)
 
@@ -264,48 +298,78 @@ if __name__=='__main__':
                 clean_batch = clean_batch.to(device)
                 glitch_batch = glitch_batch.to(device)
 
-                processed, labels, _, _ = loader.on_after_batch_transfer([clean_batch, glitch_batch], None, local_test=True)
-
+                processed, labels, _, _, _ = loader.on_after_batch_transfer(
+                    [clean_batch, glitch_batch],
+                    None, local_test=True
+                )
+                del clean_batch, glitch_batch
+                torch.cuda.empty_cache()
                 if processed.shape[0] == 0:
-                    del clean_batch, glitch_batch
-                    torch.cuda.empty_cache()
                     continue
-                embeddings = embed_model(processed).cpu().detach().numpy()
-                if args.correlations:
-                    correlations = frequency_cos_similarity(
-                        processed,
-                        mode=args.coh_mode
-                    ).cpu().detach().numpy()
+                if args.glitch_shrink is not None:
+                    from two_distance import shrink_glitches
+                    flat = labels.reshape(-1)
+                    if flat.numel() != processed.shape[0]:
+                        raise ValueError(f"--glitch-shrink: one label per kernel expected, got {tuple(labels.shape)}")
+                    is_glitch = flat == args.glitch_shrink_labels[0]
+                    quiet = processed[flat == args.glitch_shrink_labels[1]]
+                    if bool(is_glitch.any()) and len(quiet):
+                        processed = shrink_glitches(processed, is_glitch, quiet, t_min=args.glitch_shrink)
+                        n_shrunk += int(is_glitch.sum())
+                embeddings = embed_model(processed).numpy(force=True)
+                correlations = feature_extractor(
+                    processed,
+                ).numpy(force=True)
+                if args.kernels:
+                    all_kernels.append(processed.to(torch.float16).numpy(force=True))
 
-                all_labels.append(labels.cpu().detach().numpy())
+                # Save inputs
+                all_labels.append(labels.numpy(force=True))
                 all_embeddings.append(embeddings)
-                if args.correlations:
-                    all_correlations.append(correlations)
+                all_correlations.append(correlations)
 
-                del clean_batch, glitch_batch, processed, embeddings
+                del processed, embeddings
                 torch.cuda.empty_cache()
 
 
+    if args.glitch_shrink is not None:
+        if args.dataset_path is not None:
+            raise ValueError("--glitch-shrink is only implemented for on-the-fly generation")
+        if n_shrunk == 0:
+            raise ValueError(f"--glitch-shrink: no batch had both labels {args.glitch_shrink_labels} "
+                             "(Glitch, Background); check --glitch-shrink-labels")
+        print(f"glitch shrink: {n_shrunk} Glitch kernels passed through shrink_glitches")
+
     # ---------- save outputs ----------
-    all_labels = np.concatenate(all_labels, axis=0) if len(all_labels) else np.empty((0,), dtype=np.int32)
-    all_embeddings = np.concatenate(all_embeddings, axis=0) if len(all_embeddings) else np.empty((0, 0), dtype=np.float32)
-    if args.correlations:
-        all_correlations = np.concatenate(all_correlations, axis=0) if len(all_correlations) else np.empty((0, 1), dtype=np.float32)
+    all_labels = (
+        np.concatenate(all_labels, axis=0)
+        if len(all_labels)
+        else np.empty((0,), dtype=np.int32)
+    )
+    all_embeddings = (
+        np.concatenate(all_embeddings, axis=0)
+        if len(all_embeddings)
+        else np.empty((0, 0), dtype=np.float32)
+    )
+    all_correlations = (
+        np.concatenate(all_correlations, axis=0)
+        if len(all_correlations)
+        else np.empty((0, 1), dtype=np.float32)
+    )
+
     saving_dir = Path(args.labels).parent
     saving_dir.mkdir(parents=True, exist_ok=True)
-    np.save(args.labels, all_labels)
-    print('Labels shape', all_labels.shape)
 
     np.save(args.embeddings, all_embeddings)
     print('Embeddings shape', all_embeddings.shape)
 
-    if args.correlations:
-        np.save(args.correlations, all_correlations)
-        print('Correlation shape', all_correlations.shape)
+    np.save(args.correlations, all_correlations)
+    print('Correlation shape', all_correlations.shape)
 
-    means = np.mean(all_embeddings, axis=0) if all_embeddings.size else np.array([])
-    stds = np.std(all_embeddings, axis=0) if all_embeddings.size else np.array([])
-    if args.means is not None:
-        np.save(args.means, means)
-    if args.stds is not None:
-        np.save(args.stds, stds)
+    np.save(args.labels, all_labels)
+    print('Labels shape', all_labels.shape)
+
+    if args.kernels:
+        all_kernels = np.concatenate(all_kernels, axis=0)
+        np.save(args.kernels, all_kernels)
+        print('Kernels shape', all_kernels.shape)
